@@ -1,11 +1,6 @@
 import std.core;
-import std.mem;
 
 #pragma endian big
-
-struct Http2Frames {
-    Http2Frame frames[while(!std::mem::eof())];
-};
 
 struct Http2Frame {
     u24 length;

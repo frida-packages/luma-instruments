@@ -29,15 +29,15 @@ export class PayloadCapture {
         data: NativePointer,
         length: number,
         startLine: Http1StartLine | null,
-        placements: CustomInstrumentPlacement[],
+        framing: CustomInstrumentPlacement | undefined,
     ): void {
         if (!this.#enabled || !this.#covers(connection)) {
+            this.end(connection);
             return;
         }
         const bytes = data.readByteArray(Math.min(length, this.#chunkLimit))!;
         const stream = this.#streams.get(connection) ?? this.#open(connection);
-        const placed = placements.filter(placement => placement.offset < bytes.byteLength);
-        stream[direction](bytes, packetDetails(startLine, length, bytes), placed);
+        stream[direction](bytes, { details: startLineDetails(startLine), length, framing });
         this.#view.showPayload(connection, direction, bytes);
     }
 
@@ -75,21 +75,13 @@ function sessionFields(connection: Connection): { [field: string]: string } | un
     return (known.length !== 0) ? Object.fromEntries(known) : undefined;
 }
 
-function packetDetails(startLine: Http1StartLine | null, length: number, bytes: ArrayBuffer): { [field: string]: unknown } | undefined {
-    const details = {
-        ...startLineFields(startLine),
-        ...(bytes.byteLength < length ? { length } : {}),
-    };
-    return (Object.keys(details).length !== 0) ? details : undefined;
-}
-
-function startLineFields(startLine: Http1StartLine | null): { [field: string]: unknown } {
+function startLineDetails(startLine: Http1StartLine | null): { [field: string]: unknown } | undefined {
     switch (startLine?.kind) {
         case "request":
             return { method: startLine.method, path: startLine.path };
         case "response":
             return { status: startLine.status };
         default:
-            return {};
+            return undefined;
     }
 }

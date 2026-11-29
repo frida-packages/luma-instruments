@@ -12,13 +12,10 @@ const defaultSettings: CustomInstrumentSettingMap = {
 const ctx = {
     openStream({ label, details }: { label: string; details?: unknown }) {
         console.log(`openStream ${render(label)}${details !== undefined ? ` ${render(details)}` : ""}`);
-        const transfer = (direction: "sent" | "received") => (
-            bytes: ArrayBuffer,
-            details?: unknown,
-            placements?: CustomInstrumentPlacement[],
-        ) => {
-            const shown = [bytes, details, (placements?.length !== 0) ? placements : undefined];
-            console.log(`stream ${render(label)}.${direction}(${shown.filter(arg => arg !== undefined).map(render).join(", ")})`);
+        const transfer = (direction: "sent" | "received") => (bytes: ArrayBuffer, options: CustomInstrumentStreamTransfer = {}) => {
+            const shown = Object.entries(options).filter(([, value]) => value !== undefined);
+            const rendered = (shown.length !== 0) ? `, ${render(Object.fromEntries(shown))}` : "";
+            console.log(`stream ${render(label)}.${direction}(${render(bytes)}${rendered})`);
             send({ chunk: direction }, bytes);
         };
         return {

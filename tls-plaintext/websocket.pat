@@ -1,11 +1,6 @@
 import std.core;
-import std.mem;
 
 #pragma endian big
-
-struct WebSocketFrames {
-    WebSocketFrame frames[while(!std::mem::eof())];
-};
 
 struct WebSocketFrame {
     WebSocketFrameHeader header;

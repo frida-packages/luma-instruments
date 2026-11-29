@@ -58,30 +58,39 @@ by when the handshake is done, and carries what is known of the session: the
 `peer` when the name is a server name, the `protocol`, the `alpn` and the
 `cipher`. A chunk is sent or received, and Luma shows it as text or a hex dump,
 which it can decode with a pattern. Where the instrument recognizes the
-framing, the chunk comes with its patterns already placed, and Luma shows it
-decoded:
+framing, it tells Luma which frame type the chunks in each direction are made
+of and where the first frame starts, and Luma follows the frames from there:
 
-- **HTTP/2**, on a connection whose ALPN is `h2`: every chunk is
-  `Http2Frames` from `http2.pat`, from its start, or after the 24-byte
-  connection preface in the client's first chunk. Each frame shows its
-  header and its payload by type; a header block stays as bytes, since
+- **HTTP/2**, on a connection whose ALPN is `h2`: `Http2Frame` from
+  `http2.pat`, after the 24-byte connection preface in the client's first
+  chunk, and from the start of the server's first chunk. Each frame shows
+  its header and its payload by type; a header block stays as bytes, since
   decompressing it takes the connection's HPACK state.
 - **WebSocket**, on an HTTP/1 connection once a `101 Switching Protocols`
-  response carries `Upgrade: websocket`: every chunk after it, in both
-  directions, is `WebSocketFrames` from `websocket.pat`, as are the bytes
-  after the response's header block when they come in the same chunk.
-  A masked payload stays masked.
+  response carries `Upgrade: websocket`: `WebSocketFrame` from
+  `websocket.pat`, from the end of the response's header block, and from the
+  start of the client's next chunk. A masked payload stays masked.
 
-Reads and writes do not line up with frames, so a chunk's last frame is
-often cut short, as is one cut by **Bytes kept per chunk**; Luma decodes
-what is there and marks the rest as truncated. A frame that began in an
-earlier chunk is not followed into the next one, so a chunk that starts in
-the middle of a frame decodes as nonsense. A write that begins with an HTTP/1 request
-line carries its `method` and `path`, a read that begins with a status line
-carries the `status`, and a chunk cut short by **Bytes kept per chunk** carries
-its full `length`. The stream closes when the TLS library frees the session. A static BoringSSL's `SSL_free` is not recognized,
-so there a stream closes only when a new session takes the old one's place in
-memory, or when the instrument stops.
+Reads and writes do not line up with frames, so Luma keeps the end of each
+frame from one chunk to the next. Each frame is placed in the chunk where it
+starts, and a chunk that begins inside a frame says how many of its bytes
+continue it. A write that begins with an HTTP/1 request line carries its
+`method` and `path`, and a read that begins with a status line carries the
+`status`.
+
+A chunk cut short by **Bytes kept per chunk** carries its full length. When
+the bytes cut away are only the rest of a frame, Luma picks up the next frame
+where it starts; when they hold the start of a frame, Luma loses the framing
+in that direction for the rest of the connection. Turning **Capture payloads**
+off, or a connection no longer matching **Only capture hosts matching**, ends
+its stream, so that no chunk goes missing unnoticed. Chunks captured after
+that, like those of a connection whose first chunks were not captured, are
+not followed as frames, since where the frames start is not known.
+
+The stream closes when the TLS library frees the session. A static
+BoringSSL's `SSL_free` is not recognized, so there a stream closes only when a
+new session takes the old one's place in memory, or when the instrument
+stops.
 
 ## Settings
 

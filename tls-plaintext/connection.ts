@@ -1,5 +1,5 @@
 import type { Http1StartLine } from "./http1-start-line.js";
-import { http2Frames, http2FramesStart, webSocketFrames, webSocketFramesStart } from "./stream-framing.js";
+import { http2Framing, webSocketFraming, webSocketFramesStart } from "./stream-framing.js";
 import type { Direction, SessionDetails, TlsLibrary } from "./tls-libraries.js";
 
 export class Connection {
@@ -13,7 +13,7 @@ export class Connection {
 
     readonly #session: NativePointer;
     readonly #library: TlsLibrary;
-    readonly #directionsSeen = new Set<Direction>();
+    readonly #framedDirections = new Set<Direction>();
     #isWebSocket = false;
 
     constructor(id: string, session: NativePointer, library: TlsLibrary) {
@@ -37,7 +37,7 @@ export class Connection {
         }
     }
 
-    record(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): CustomInstrumentPlacement[] {
+    record(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): CustomInstrumentPlacement | undefined {
         if (direction === "sent") {
             this.sent += length;
         } else {
@@ -55,28 +55,28 @@ export class Connection {
                 break;
         }
 
-        const isFirstInDirection = !this.#directionsSeen.has(direction);
-        this.#directionsSeen.add(direction);
-        return this.#framesIn(data, length, startLine, isFirstInDirection);
+        if (this.#framedDirections.has(direction)) {
+            return undefined;
+        }
+        const framing = this.#framingFrom(data, length, startLine);
+        if (framing !== undefined) {
+            this.#framedDirections.add(direction);
+        }
+        return framing;
     }
 
-    #framesIn(
-        data: NativePointer,
-        length: number,
-        startLine: Http1StartLine | null,
-        isFirstInDirection: boolean,
-    ): CustomInstrumentPlacement[] {
-        if (this.#isWebSocket) {
-            return [webSocketFrames(0)];
-        }
+    #framingFrom(data: NativePointer, length: number, startLine: Http1StartLine | null): CustomInstrumentPlacement | undefined {
         if (this.details.alpn === "h2") {
-            return [http2Frames(isFirstInDirection ? http2FramesStart(data, length) : 0)];
+            return http2Framing(data, length);
+        }
+        if (this.#isWebSocket) {
+            return webSocketFraming(0);
         }
         const webSocketStart = webSocketFramesStart(startLine, data, length);
         if (webSocketStart === null) {
-            return [];
+            return undefined;
         }
         this.#isWebSocket = true;
-        return (webSocketStart < length) ? [webSocketFrames(webSocketStart)] : [];
+        return webSocketFraming(webSocketStart);
     }
 }

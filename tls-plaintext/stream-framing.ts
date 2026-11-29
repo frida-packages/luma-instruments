@@ -5,16 +5,13 @@ const headerBlockReadLimit = 8192;
 const headerBlockEnd = "\r\n\r\n";
 const webSocketUpgradeHeader = /^upgrade:[ \t]*websocket[ \t]*$/im;
 
-export function http2Frames(offset: number): CustomInstrumentPlacement {
-    return { pattern: "http2.pat", type: "Http2Frames", offset };
+export function http2Framing(data: NativePointer, length: number): CustomInstrumentPlacement {
+    const start = (length >= http2Preface.length && textAt(data, http2Preface.length) === http2Preface) ? http2Preface.length : 0;
+    return { pattern: "http2.pat", type: "Http2Frame", offset: start };
 }
 
-export function webSocketFrames(offset: number): CustomInstrumentPlacement {
-    return { pattern: "websocket.pat", type: "WebSocketFrames", offset };
-}
-
-export function http2FramesStart(data: NativePointer, length: number): number {
-    return (length >= http2Preface.length && textAt(data, http2Preface.length) === http2Preface) ? http2Preface.length : 0;
+export function webSocketFraming(offset: number): CustomInstrumentPlacement {
+    return { pattern: "websocket.pat", type: "WebSocketFrame", offset };
 }
 
 export function webSocketFramesStart(startLine: Http1StartLine | null, data: NativePointer, length: number): number | null {
