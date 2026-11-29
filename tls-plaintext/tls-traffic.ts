@@ -28,7 +28,13 @@ export class TlsTraffic implements TlsTrafficObserver {
     }
 
     onFree(session: NativePointer): void {
-        this.#connections.delete(session.toString());
+        const key = session.toString();
+        const connection = this.#connections.get(key);
+        if (connection === undefined) {
+            return;
+        }
+        this.#connections.delete(key);
+        this.#capture.end(connection);
     }
 
     onLibrary(report: LibraryReport): void {

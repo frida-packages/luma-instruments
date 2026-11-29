@@ -10,10 +10,22 @@ const defaultSettings: CustomInstrumentSettingMap = {
 };
 
 const ctx = {
-    emit(value: unknown) {
-        console.log(`emit ${render(value)}`);
-        const { direction, data } = value as { direction: string; data: ArrayBuffer };
-        send({ chunk: direction }, data);
+    openStream({ label, details }: { label: string; details?: unknown }) {
+        console.log(`openStream ${render(label)}${details !== undefined ? ` ${render(details)}` : ""}`);
+        const transfer = (direction: "sent" | "received") => (
+            bytes: ArrayBuffer,
+            details?: unknown,
+            placements?: CustomInstrumentPlacement[],
+        ) => {
+            const shown = [bytes, details, (placements?.length !== 0) ? placements : undefined];
+            console.log(`stream ${render(label)}.${direction}(${shown.filter(arg => arg !== undefined).map(render).join(", ")})`);
+            send({ chunk: direction }, bytes);
+        };
+        return {
+            sent: transfer("sent"),
+            received: transfer("received"),
+            close: () => console.log(`stream ${render(label)}.close()`),
+        };
     },
     widget(id: string) {
         return new Proxy({}, {

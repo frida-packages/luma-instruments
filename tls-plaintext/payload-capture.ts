@@ -6,6 +6,7 @@ import type { TrafficView } from "./traffic-view.js";
 export class PayloadCapture {
     readonly #ctx: CustomInstrumentContext;
     readonly #view: TrafficView;
+    readonly #streams = new Map<Connection, CustomInstrumentStream>();
     #enabled = true;
     #hostPattern: RegExp | null = null;
     #chunkLimit = 0;
@@ -27,31 +28,51 @@ export class PayloadCapture {
             return;
         }
         const bytes = data.readByteArray(Math.min(length, this.#chunkLimit))!;
-        this.#ctx.emit(chunkEvent(connection, direction, startLine, length, bytes));
+        const stream = this.#streams.get(connection) ?? this.#open(connection);
+        stream[direction](bytes, packetDetails(startLine, length, bytes));
         this.#view.showPayload(connection, direction, bytes);
+    }
+
+    end(connection: Connection): void {
+        this.#streams.get(connection)?.close();
+        this.#streams.delete(connection);
+    }
+
+    dispose(): void {
+        for (const stream of this.#streams.values()) {
+            stream.close();
+        }
+        this.#streams.clear();
     }
 
     #covers(connection: Connection): boolean {
         return this.#hostPattern === null || this.#hostPattern.test(connection.label);
     }
+
+    #open(connection: Connection): CustomInstrumentStream {
+        const stream = this.#ctx.openStream({ label: streamLabel(connection), details: sessionFields(connection) });
+        this.#streams.set(connection, stream);
+        return stream;
+    }
 }
 
-function chunkEvent(
-    connection: Connection,
-    direction: Direction,
-    startLine: Http1StartLine | null,
-    length: number,
-    bytes: ArrayBuffer,
-): { [field: string]: unknown } {
-    const { serverName, peer } = connection.details;
-    return {
-        direction,
-        ...(serverName !== null ? { host: serverName } : {}),
-        ...(peer !== null ? { peer } : {}),
+function streamLabel(connection: Connection): string {
+    return connection.label !== "" ? connection.label : `${connection.libraryName} session ${connection.id}`;
+}
+
+function sessionFields(connection: Connection): { [field: string]: string } | undefined {
+    const { serverName, peer, version, alpn, cipher } = connection.details;
+    const fields = { peer: (serverName !== null) ? peer : null, protocol: version, alpn, cipher };
+    const known = Object.entries(fields).filter((field): field is [string, string] => field[1] !== null);
+    return (known.length !== 0) ? Object.fromEntries(known) : undefined;
+}
+
+function packetDetails(startLine: Http1StartLine | null, length: number, bytes: ArrayBuffer): { [field: string]: unknown } | undefined {
+    const details = {
         ...startLineFields(startLine),
-        length,
-        data: bytes,
+        ...(bytes.byteLength < length ? { length } : {}),
     };
+    return (Object.keys(details).length !== 0) ? details : undefined;
 }
 
 function startLineFields(startLine: Http1StartLine | null): { [field: string]: unknown } {

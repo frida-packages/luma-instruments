@@ -28,6 +28,7 @@ export const instrument: CustomInstrument = {
             },
             dispose() {
                 libraries.dispose();
+                capture.dispose();
                 view.dispose();
             },
         };

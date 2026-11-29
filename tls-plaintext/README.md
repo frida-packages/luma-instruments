@@ -51,11 +51,18 @@ The two counters sit side by side at the top, even on a phone, and the
 connections and the latest payload share the rest of the page, the table
 above the hex view.
 
-Each captured chunk is also an event, carrying `direction` (`sent` or
-`received`), `host`, `peer` when known, `length` and `data`, which Luma shows
-as a hex dump and can decode with a pattern. When a write begins with an
-HTTP/1 request line the event carries its `method` and `path`, and when a
-read begins with a status line it carries the `status`.
+Each connection's captured chunks are also a stream of events, named by the
+server name, the peer address when there is none, or else the module and a
+session number. The stream opens with the connection's first captured chunk,
+by when the handshake is done, and carries what is known of the session: the
+`peer` when the name is a server name, the `protocol`, the `alpn` and the
+`cipher`. A chunk is sent or received, and Luma shows it as text or a hex dump,
+which it can decode with a pattern. A write that begins with an HTTP/1 request
+line carries its `method` and `path`, a read that begins with a status line
+carries the `status`, and a chunk cut short by **Bytes kept per chunk** carries
+its full `length`. The stream closes when the TLS library frees the session. A static BoringSSL's `SSL_free` is not recognized,
+so there a stream closes only when a new session takes the old one's place in
+memory, or when the instrument stops.
 
 ## Settings
 
@@ -65,8 +72,7 @@ read begins with a status line it carries the `status`.
   regard to case against the server name, or the peer address when there is
   no server name. Connections that do not match still appear in the table.
 - **Bytes kept per chunk**: how much of each chunk an event and the hex view
-  keep, from 16 bytes to 64 KiB, 4 KiB by default. An event's `length` is
-  always the full size of the chunk.
+  keep, from 16 bytes to 64 KiB, 4 KiB by default.
 
 Changing a setting takes effect at once, without hooking anything again.
 
