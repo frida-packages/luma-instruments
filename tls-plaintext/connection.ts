@@ -1,4 +1,5 @@
 import type { Http1StartLine } from "./http1-start-line.js";
+import { http2Frames, http2FramesStart, webSocketFrames, webSocketFramesStart } from "./stream-framing.js";
 import type { Direction, SessionDetails, TlsLibrary } from "./tls-libraries.js";
 
 export class Connection {
@@ -12,6 +13,8 @@ export class Connection {
 
     readonly #session: NativePointer;
     readonly #library: TlsLibrary;
+    readonly #directionsSeen = new Set<Direction>();
+    #isWebSocket = false;
 
     constructor(id: string, session: NativePointer, library: TlsLibrary) {
         this.id = id;
@@ -34,7 +37,7 @@ export class Connection {
         }
     }
 
-    record(direction: Direction, length: number, startLine: Http1StartLine | null): void {
+    record(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): CustomInstrumentPlacement[] {
         if (direction === "sent") {
             this.sent += length;
         } else {
@@ -51,5 +54,29 @@ export class Connection {
                 this.status = startLine.status;
                 break;
         }
+
+        const isFirstInDirection = !this.#directionsSeen.has(direction);
+        this.#directionsSeen.add(direction);
+        return this.#framesIn(data, length, startLine, isFirstInDirection);
+    }
+
+    #framesIn(
+        data: NativePointer,
+        length: number,
+        startLine: Http1StartLine | null,
+        isFirstInDirection: boolean,
+    ): CustomInstrumentPlacement[] {
+        if (this.#isWebSocket) {
+            return [webSocketFrames(0)];
+        }
+        if (this.details.alpn === "h2") {
+            return [http2Frames(isFirstInDirection ? http2FramesStart(data, length) : 0)];
+        }
+        const webSocketStart = webSocketFramesStart(startLine, data, length);
+        if (webSocketStart === null) {
+            return [];
+        }
+        this.#isWebSocket = true;
+        return (webSocketStart < length) ? [webSocketFrames(webSocketStart)] : [];
     }
 }

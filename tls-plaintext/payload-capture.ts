@@ -23,13 +23,21 @@ export class PayloadCapture {
         this.#chunkLimit = settings.chunkLimit;
     }
 
-    take(connection: Connection, direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): void {
+    take(
+        connection: Connection,
+        direction: Direction,
+        data: NativePointer,
+        length: number,
+        startLine: Http1StartLine | null,
+        placements: CustomInstrumentPlacement[],
+    ): void {
         if (!this.#enabled || !this.#covers(connection)) {
             return;
         }
         const bytes = data.readByteArray(Math.min(length, this.#chunkLimit))!;
         const stream = this.#streams.get(connection) ?? this.#open(connection);
-        stream[direction](bytes, packetDetails(startLine, length, bytes));
+        const placed = placements.filter(placement => placement.offset < bytes.byteLength);
+        stream[direction](bytes, packetDetails(startLine, length, bytes), placed);
         this.#view.showPayload(connection, direction, bytes);
     }
 

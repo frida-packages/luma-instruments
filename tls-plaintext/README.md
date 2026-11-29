@@ -57,7 +57,26 @@ session number. The stream opens with the connection's first captured chunk,
 by when the handshake is done, and carries what is known of the session: the
 `peer` when the name is a server name, the `protocol`, the `alpn` and the
 `cipher`. A chunk is sent or received, and Luma shows it as text or a hex dump,
-which it can decode with a pattern. A write that begins with an HTTP/1 request
+which it can decode with a pattern. Where the instrument recognizes the
+framing, the chunk comes with its patterns already placed, and Luma shows it
+decoded:
+
+- **HTTP/2**, on a connection whose ALPN is `h2`: every chunk is
+  `Http2Frames` from `http2.pat`, from its start, or after the 24-byte
+  connection preface in the client's first chunk. Each frame shows its
+  header and its payload by type; a header block stays as bytes, since
+  decompressing it takes the connection's HPACK state.
+- **WebSocket**, on an HTTP/1 connection once a `101 Switching Protocols`
+  response carries `Upgrade: websocket`: every chunk after it, in both
+  directions, is `WebSocketFrames` from `websocket.pat`, as are the bytes
+  after the response's header block when they come in the same chunk.
+  A masked payload stays masked.
+
+Reads and writes do not line up with frames, so a chunk's last frame is
+often cut short, as is one cut by **Bytes kept per chunk**; Luma decodes
+what is there and marks the rest as truncated. A frame that began in an
+earlier chunk is not followed into the next one, so a chunk that starts in
+the middle of a frame decodes as nonsense. A write that begins with an HTTP/1 request
 line carries its `method` and `path`, a read that begins with a status line
 carries the `status`, and a chunk cut short by **Bytes kept per chunk** carries
 its full `length`. The stream closes when the TLS library frees the session. A static BoringSSL's `SSL_free` is not recognized,
@@ -91,8 +110,8 @@ Changing a setting takes effect at once, without hooking anything again.
   module only. Where the build has folded `SSL_set_tlsext_host_name` into its
   caller, as Flutter's Android engine does, the server name is missing too.
 - **HTTP/2 requests.** Payloads are HTTP/2 frames, whose headers are
-  compressed, so no method, path or status is pulled out of them. The bytes
-  are still captured.
+  compressed, so no method, path or status is pulled out of them. The frames
+  are still decoded.
 - **A static BoringSSL in 32-bit code**, or in a binary that does not list
   where its functions start (Mach-O function starts, ELF `.eh_frame_hdr`).
 - **Chromium and Electron.** Their BoringSSL is static too, but it runs in
