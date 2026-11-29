@@ -42,11 +42,6 @@ enum Http2FrameType : u8 {
     Continuation = 0x9,
 };
 
-enum Http2Flag : u8 {
-    Padded = 0x08,
-    Priority = 0x20,
-};
-
 bitfield Http2DataFlags {
     padding : 4;
     padded : 1;
@@ -88,7 +83,7 @@ bitfield Http2StreamIdentifier {
 } [[bitfield_order(std::core::BitfieldOrder::MostToLeastSignificant, 32)]];
 
 struct Http2Data {
-    if (parent.flags & Http2Flag::Padded) {
+    if (parent.flags.padded) {
         u8 padLength;
         u8 data[parent.length - 1 - padLength];
         u8 padding[padLength];
@@ -99,16 +94,16 @@ struct Http2Data {
 
 struct Http2Headers {
     u32 fixedSize = 0;
-    if (parent.flags & Http2Flag::Padded) {
+    if (parent.flags.padded) {
         u8 padLength;
         fixedSize = 1 + padLength;
     }
-    if (parent.flags & Http2Flag::Priority) {
+    if (parent.flags.priority) {
         Http2Priority priority;
         fixedSize += 5;
     }
     u8 headerBlockFragment[parent.length - fixedSize];
-    if (parent.flags & Http2Flag::Padded) {
+    if (parent.flags.padded) {
         u8 padding[padLength];
     }
 };
@@ -162,13 +157,13 @@ enum Http2SettingIdentifier : u16 {
 
 struct Http2PushPromise {
     u32 fixedSize = 4;
-    if (parent.flags & Http2Flag::Padded) {
+    if (parent.flags.padded) {
         u8 padLength;
         fixedSize += 1 + padLength;
     }
     Http2StreamIdentifier promisedStream;
     u8 headerBlockFragment[parent.length - fixedSize];
-    if (parent.flags & Http2Flag::Padded) {
+    if (parent.flags.padded) {
         u8 padding[padLength];
     }
 };
