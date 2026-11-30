@@ -2,7 +2,7 @@ declare interface CustomInstrumentContext {
     emit(value: unknown): void;
     widget<K extends keyof CustomInstrumentWidgetMap>(id: K): CustomInstrumentWidgetMap[K];
     children<T extends keyof CustomInstrumentChildMap>(template: T): CustomInstrumentChildren<T>;
-    openStream(options: { label: string; details?: unknown }): CustomInstrumentStream;
+    openStream(options: { label: string; details?: unknown; protocol?: CustomInstrumentStreamProtocol }): CustomInstrumentStream;
 }
 
 declare interface CustomInstrumentChildMap {
@@ -43,7 +43,11 @@ declare interface CustomInstrumentStreamTransfer {
     length?: number;
     placements?: CustomInstrumentPlacement[];
     framing?: CustomInstrumentPlacement | null;
+    protocol?: CustomInstrumentStreamProtocol;
+    channel?: number;
 }
+
+declare type CustomInstrumentStreamProtocol = "http/1.1" | "h2" | "h3" | "websocket";
 
 declare interface CustomInstrumentPlacement {
     pattern: string;

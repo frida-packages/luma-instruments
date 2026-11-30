@@ -78,6 +78,13 @@ continue it. A write that begins with an HTTP/1 request line carries its
 `method` and `path`, and a read that begins with a status line carries the
 `status`.
 
+The stream also says which protocol it carries, so that Luma's conversation
+view can turn the chunks into requests, responses and messages: `h2` or
+`http/1.1` when that is the connection's ALPN, from the stream's first chunk,
+and `websocket` from where the WebSocket frames start in each direction after
+an upgrade. Without an ALPN, Luma recognizes HTTP/1 and HTTP/2 by their first
+bytes.
+
 A chunk cut short by **Bytes kept per chunk** carries its full length. When
 the bytes cut away are only the rest of a frame, Luma picks up the next frame
 where it starts; when they hold the start of a frame, Luma loses the framing

@@ -22,8 +22,8 @@ export class TlsTraffic implements TlsTrafficObserver {
     onData(session: NativePointer, library: TlsLibrary, direction: Direction, data: NativePointer, length: number): void {
         const connection = this.#connectionFor(session, library);
         const startLine = readHttp1StartLine(direction, data, length);
-        const framing = connection.record(direction, data, length, startLine);
-        this.#capture.take(connection, direction, data, length, startLine, framing);
+        const streamSwitch = connection.record(direction, data, length, startLine);
+        this.#capture.take(connection, direction, data, length, startLine, streamSwitch);
         this.#view.count(connection, direction, length);
     }
 

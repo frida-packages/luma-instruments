@@ -10,8 +10,9 @@ const defaultSettings: CustomInstrumentSettingMap = {
 };
 
 const ctx = {
-    openStream({ label, details }: { label: string; details?: unknown }) {
-        console.log(`openStream ${render(label)}${details !== undefined ? ` ${render(details)}` : ""}`);
+    openStream({ label, details, protocol }: { label: string; details?: unknown; protocol?: CustomInstrumentStreamProtocol }) {
+        const declared = (protocol !== undefined) ? ` as ${protocol}` : "";
+        console.log(`openStream ${render(label)}${declared}${details !== undefined ? ` ${render(details)}` : ""}`);
         const transfer = (direction: "sent" | "received") => (bytes: ArrayBuffer, options: CustomInstrumentStreamTransfer = {}) => {
             const shown = Object.entries(options).filter(([, value]) => value !== undefined);
             const rendered = (shown.length !== 0) ? `, ${render(Object.fromEntries(shown))}` : "";

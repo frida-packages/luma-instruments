@@ -1,5 +1,5 @@
 import type { Http1StartLine } from "./http1-start-line.js";
-import { http2Framing, webSocketFraming, webSocketFramesStart } from "./stream-framing.js";
+import { http2Framing, webSocketFraming, webSocketFramesStart, type StreamSwitch } from "./stream-framing.js";
 import type { Direction, SessionDetails, TlsLibrary } from "./tls-libraries.js";
 
 export class Connection {
@@ -37,7 +37,18 @@ export class Connection {
         }
     }
 
-    record(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): CustomInstrumentPlacement | undefined {
+    get declaredProtocol(): CustomInstrumentStreamProtocol | undefined {
+        switch (this.details.alpn) {
+            case "h2":
+                return "h2";
+            case "http/1.1":
+                return "http/1.1";
+            default:
+                return undefined;
+        }
+    }
+
+    record(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {
         if (direction === "sent") {
             this.sent += length;
         } else {
@@ -58,25 +69,25 @@ export class Connection {
         if (this.#framedDirections.has(direction)) {
             return undefined;
         }
-        const framing = this.#framingFrom(data, length, startLine);
-        if (framing !== undefined) {
+        const streamSwitch = this.#switchFrom(data, length, startLine);
+        if (streamSwitch !== undefined) {
             this.#framedDirections.add(direction);
         }
-        return framing;
+        return streamSwitch;
     }
 
-    #framingFrom(data: NativePointer, length: number, startLine: Http1StartLine | null): CustomInstrumentPlacement | undefined {
+    #switchFrom(data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {
         if (this.details.alpn === "h2") {
-            return http2Framing(data, length);
+            return { framing: http2Framing(data, length) };
         }
         if (this.#isWebSocket) {
-            return webSocketFraming(0);
+            return { framing: webSocketFraming(0), protocol: "websocket" };
         }
         const webSocketStart = webSocketFramesStart(startLine, data, length);
         if (webSocketStart === null) {
             return undefined;
         }
         this.#isWebSocket = true;
-        return webSocketFraming(webSocketStart);
+        return { framing: webSocketFraming(webSocketStart), protocol: "websocket" };
     }
 }

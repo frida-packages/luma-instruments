@@ -1,5 +1,6 @@
 import type { Connection } from "./connection.js";
 import type { Http1StartLine } from "./http1-start-line.js";
+import type { StreamSwitch } from "./stream-framing.js";
 import type { Direction } from "./tls-libraries.js";
 import type { TrafficView } from "./traffic-view.js";
 
@@ -29,7 +30,7 @@ export class PayloadCapture {
         data: NativePointer,
         length: number,
         startLine: Http1StartLine | null,
-        framing: CustomInstrumentPlacement | undefined,
+        streamSwitch: StreamSwitch | undefined,
     ): void {
         if (!this.#enabled || !this.#covers(connection)) {
             this.end(connection);
@@ -37,7 +38,12 @@ export class PayloadCapture {
         }
         const bytes = data.readByteArray(Math.min(length, this.#chunkLimit))!;
         const stream = this.#streams.get(connection) ?? this.#open(connection);
-        stream[direction](bytes, { details: startLineDetails(startLine), length, framing });
+        stream[direction](bytes, {
+            details: startLineDetails(startLine),
+            length,
+            framing: streamSwitch?.framing,
+            protocol: streamSwitch?.protocol,
+        });
         this.#view.showPayload(connection, direction, bytes);
     }
 
@@ -58,7 +64,11 @@ export class PayloadCapture {
     }
 
     #open(connection: Connection): CustomInstrumentStream {
-        const stream = this.#ctx.openStream({ label: streamLabel(connection), details: sessionFields(connection) });
+        const stream = this.#ctx.openStream({
+            label: streamLabel(connection),
+            details: sessionFields(connection),
+            protocol: connection.declaredProtocol,
+        });
         this.#streams.set(connection, stream);
         return stream;
     }

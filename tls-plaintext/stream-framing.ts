@@ -1,5 +1,10 @@
 import type { Http1StartLine } from "./http1-start-line.js";
 
+export interface StreamSwitch {
+    framing: CustomInstrumentPlacement;
+    protocol?: CustomInstrumentStreamProtocol;
+}
+
 const http2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
 const headerBlockReadLimit = 8192;
 const headerBlockEnd = "\r\n\r\n";
