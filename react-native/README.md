@@ -69,14 +69,14 @@ expand; `show 1:42` there does the same by row id, and `stats` counts what was
 seen. **Clear** empties the table.
 
 Each runtime's traffic is also a stream in Luma's event stream, which
-**Conversations** shows as a column headed by the runtime, such as
-`#1 hermes`, and `React Native`. A call from JavaScript into native is a
-request headed `Module.method`, with its arguments as the body, and its
-outcome, returned, resolved, rejected, called back or threw, is a response
-linked to it, with its result as the body and how long it took. Calls from
-native into JavaScript and events are notifications. The stream ends when its
-runtime is destroyed, and **Only show calls whose module or method matches**
-narrows it as it does the table.
+**Conversations** shows as a column headed by the process and the runtime,
+such as `MyApp · #1 hermes`, and `React Native`. A call from JavaScript into
+native is a request headed `Module.method`, with its arguments as the body,
+and its outcome, returned, resolved, rejected, called back or threw, is a
+response linked to it, with its result as the body and how long it took. Calls
+from native into JavaScript and events are notifications. The stream ends when
+its runtime is destroyed, and **Only show calls whose module or method
+matches** narrows it as it does the table.
 
 **Modules** lists the app's native modules, TurboModules, view managers and
 Fabric component views, as their classes register them, with how many

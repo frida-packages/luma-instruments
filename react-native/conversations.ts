@@ -76,7 +76,7 @@ export class Conversations {
     #streamOf(runtime: Runtime): CustomInstrumentStream {
         let stream = this.#streams.get(runtime);
         if (stream === undefined) {
-            stream = this.#ctx.openStream({ label: runtimeLabel(runtime), protocol: { name: "React Native" } });
+            stream = this.#ctx.openStream({ label: `${Process.mainModule.name} · ${runtimeLabel(runtime)}`, protocol: { name: "React Native" } });
             this.#streams.set(runtime, stream);
         }
         return stream;
