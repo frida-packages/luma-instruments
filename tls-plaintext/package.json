@@ -4,6 +4,7 @@
   "version": "1.1.1",
   "main": "main.ts",
   "engines": { "luma": ">=4.2.0" },
+  "dependencies": { "frida-java-bridge": "^7.1.0" },
   "luma": {
     "icon": { "kind": "file", "value": "icon.png" },
     "compatibility": { "platforms": ["darwin", "linux"] },

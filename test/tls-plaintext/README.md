@@ -18,6 +18,13 @@ swiftc -o /tmp/fetch test/tls-plaintext/fetch.swift
 The Python target imports `ssl` only after the delay, so attaching before it
 shows a library being hooked as it loads.
 
+The instrument imports Frida's Java bridge, so install it into the
+instrument's own `node_modules` first:
+
+```sh
+npm install --prefix tls-plaintext --no-save --no-package-lock frida-java-bridge@^7.1.0
+```
+
 From the repository root, either attach with the CLI:
 
 ```sh

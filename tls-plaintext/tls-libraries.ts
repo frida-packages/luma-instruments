@@ -1,3 +1,4 @@
+import { ConscryptSockets } from "./conscrypt-sockets.js";
 import { readExecutableImage } from "./executable-image.js";
 import { NetworkFrameworkTap } from "./network-framework.js";
 import { locateStaticBoringSsl, type BoringSslEntryPoints } from "./static-boringssl.js";
@@ -38,7 +39,8 @@ export interface TlsLibraryWatch {
 }
 
 export function watchTlsLibraries(observer: TlsTrafficObserver): TlsLibraryWatch {
-    const interceptor = new TlsInterceptor(observer);
+    const conscryptSockets = ConscryptSockets.open();
+    const interceptor = new TlsInterceptor(observer, conscryptSockets);
     const moduleObserver = Process.attachModuleObserver({
         onAdded(module) {
             interceptor.hook(module);
@@ -52,6 +54,7 @@ export function watchTlsLibraries(observer: TlsTrafficObserver): TlsLibraryWatch
         dispose() {
             moduleObserver.detach();
             interceptor.unhookAll();
+            conscryptSockets?.dispose();
         },
     };
 }
@@ -65,13 +68,15 @@ type TransferredLength = (retval: InvocationReturnValue, lengthStore: NativePoin
 
 class TlsInterceptor {
     readonly #observer: TlsTrafficObserver;
+    readonly #conscryptSockets: ConscryptSockets | null;
     readonly #hookedModules = new Map<string, HookedModule>();
     readonly #claimedFunctions = new Set<string>();
     readonly #threadsInTransfer = new Set<ThreadId>();
     #networkFramework: NetworkFrameworkTap | null = null;
 
-    constructor(observer: TlsTrafficObserver) {
+    constructor(observer: TlsTrafficObserver, conscryptSockets: ConscryptSockets | null) {
         this.#observer = observer;
+        this.#conscryptSockets = conscryptSockets;
     }
 
     hook(module: Module): void {
@@ -110,7 +115,7 @@ class TlsInterceptor {
     }
 
     #hookExports(module: Module, read: NativePointer, write: NativePointer): void {
-        const library = openTlsLibrary(module);
+        const library = openTlsLibrary(module, this.#conscryptSockets);
         const hooked: HookedModule = { listeners: [], functions: [] };
         this.#attachTransfer(hooked, read, library, "received", returnedLength);
         this.#attachTransfer(hooked, module.findExportByName("SSL_read_ex"), library, "received", storedLength);
@@ -202,9 +207,11 @@ class TlsInterceptor {
 
     #attachFree(hooked: HookedModule, target: NativePointer | null): void {
         const observer = this.#observer;
+        const conscryptSockets = this.#conscryptSockets;
         this.#attach(hooked, target, {
             onEnter(args) {
                 observer.onFree(args[0]);
+                conscryptSockets?.forget(args[0]);
             },
         });
     }
@@ -267,7 +274,7 @@ function mayCarryStaticBoringSsl(module: Module): boolean {
 
 const hostNameType = 0;
 
-function openTlsLibrary(module: Module): TlsLibrary {
+function openTlsLibrary(module: Module, conscryptSockets: ConscryptSockets | null): TlsLibrary {
     const serverName = exportedFunction(module, "SSL_get_servername", "pointer", ["pointer", "int"]);
     const protocolVersion = exportedFunction(module, "SSL_version", "int", ["pointer"]);
     const currentCipher = exportedFunction(module, "SSL_get_current_cipher", "pointer", ["pointer"]);
@@ -282,13 +289,16 @@ function openTlsLibrary(module: Module): TlsLibrary {
             const cipher = currentCipher?.(session);
             const negotiated = cipher !== undefined && !cipher.isNull();
             const handle = socketHandle?.(session) ?? -1;
+            const endpoints = (handle !== -1)
+                ? { local: Socket.localAddress(handle), remote: Socket.peerAddress(handle) }
+                : conscryptSockets?.endpointsOf(session) ?? null;
             return {
                 serverName: stringAt(serverName?.(session, hostNameType)),
                 version: negotiated ? versionName(protocolVersion?.(session)) : null,
                 cipher: negotiated ? stringAt(cipherName?.(cipher)) : null,
                 alpn: selectedAlpn !== null ? alpnProtocol(selectedAlpn, session) : null,
-                local: (handle !== -1) ? Socket.localAddress(handle) : null,
-                remote: (handle !== -1) ? Socket.peerAddress(handle) : null,
+                local: endpoints?.local ?? null,
+                remote: endpoints?.remote ?? null,
                 complete: negotiated || currentCipher === null,
             };
         },

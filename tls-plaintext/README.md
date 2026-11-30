@@ -85,12 +85,16 @@ server name, the peer address when there is none, or else the module and a
 session number. The stream opens with the connection's first captured chunk,
 by when the handshake is done, and carries what is known of the session: the
 `peer` when the name is a server name, the `protocol`, the `alpn` and the
-`cipher`, and gives Luma its local and remote addresses where the library
-says which socket it uses, or Network.framework which addresses it
-connected. A chunk is sent or received, and Luma shows it as text or a hex
-dump, which it can decode with a pattern. Where the instrument recognizes the
-framing, it tells Luma which frame type the chunks in each direction are made
-of and where the first frame starts, and Luma follows the frames from there:
+`cipher`, and gives Luma its local and remote addresses where the library says
+which socket it uses, or Network.framework which addresses it connected, or,
+on Android, the Conscrypt socket that the session belongs to: the platform's
+TLS for Java hands BoringSSL memory buffers, so there the instrument asks the
+socket itself through Frida's Java bridge, as each one starts its handshake,
+and once for those already open. A chunk is sent or received, and Luma shows
+it as text or a hex dump, which it can decode with a pattern. Where the
+instrument recognizes the framing, it tells Luma which frame type the chunks
+in each direction are made of and where the first frame starts, and Luma
+follows the frames from there:
 
 - **HTTP/2**, on a connection whose ALPN is `h2`, or which the client opened
   with HTTP/2's connection preface, as with a static BoringSSL, whose ALPN is
