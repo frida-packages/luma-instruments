@@ -1,10 +1,8 @@
+import { FunctionTables, nulTerminatedPattern, placeUnlessUnrecognized, UnrecognizedCode, type Placement } from "./code-recognition.js";
 import type { ExecutableImage, FunctionExtent, FunctionTable } from "./executable-image.js";
-import { machineCodeFor, type MachineCode } from "./machine-code.js";
+import type { MachineCode } from "./machine-code.js";
 
-export type BoringSslLocation =
-    | { kind: "absent" }
-    | { kind: "unplaced"; reason: string }
-    | { kind: "placed"; entryPoints: BoringSslEntryPoints };
+export type BoringSslLocation = { kind: "absent" } | Placement<BoringSslEntryPoints>;
 
 export interface BoringSslEntryPoints {
     read: NativePointer;
@@ -20,7 +18,7 @@ export interface ErrorReportingFunction {
     reporters: Set<string>;
 }
 
-export function locateStaticBoringSsl(image: ExecutableImage): BoringSslLocation {
+export function locateStaticBoringSsl(image: ExecutableImage, tables: FunctionTables | null): BoringSslLocation {
     const sourcePaths = findSslLibSourcePaths(image.strings);
     if (sourcePaths.length === 0) {
         return { kind: "absent" };
@@ -28,23 +26,17 @@ export function locateStaticBoringSsl(image: ExecutableImage): BoringSslLocation
     if (sourcePaths.length > 1) {
         return { kind: "unplaced", reason: `${sourcePaths.length} copies of ssl_lib.cc` };
     }
-    if (image.functions === null) {
+    if (tables === null) {
         return { kind: "unplaced", reason: "no table of its functions" };
     }
-    const machineCode = machineCodeFor(image.architecture);
-    const listed = placeEntryPoints(machineCode, image, image.functions, sourcePaths[0]);
-    if (listed.kind === "placed") {
-        return listed;
-    }
-    const called = image.functions.including(machineCode.findCallTargets(image.code));
-    return placeEntryPoints(machineCode, image, called, sourcePaths[0]);
+    return tables.place(table => placeEntryPoints(tables.machineCode, image, table, sourcePaths[0]));
 }
 
 const sourcePathSuffix = "/ssl/ssl_lib.cc";
 const longestSourcePath = 512;
 
 function findSslLibSourcePaths(strings: MemoryRange[]): NativePointer[] {
-    const pattern = [...sourcePathSuffix, "\0"].map(c => c.charCodeAt(0).toString(16).padStart(2, "0")).join(" ");
+    const pattern = nulTerminatedPattern(sourcePathSuffix);
     return strings.flatMap(range => Memory.scanSync(range.base, range.size, pattern)
         .map(match => startOfString(match.address, range.base)));
 }
@@ -60,16 +52,14 @@ function startOfString(address: NativePointer, rangeStart: NativePointer): Nativ
     return start;
 }
 
-function placeEntryPoints(machineCode: MachineCode, image: ExecutableImage, table: FunctionTable, sourcePath: NativePointer): BoringSslLocation {
+function placeEntryPoints(
+    machineCode: MachineCode,
+    image: ExecutableImage,
+    table: FunctionTable,
+    sourcePath: NativePointer,
+): Placement<BoringSslEntryPoints> {
     const functions = findErrorReportingFunctions(machineCode, image, table, sourcePath);
-    try {
-        return { kind: "placed", entryPoints: identifyEntryPoints(machineCode, image.code, table, functions) };
-    } catch (e) {
-        if (e instanceof UnrecognizedCode) {
-            return { kind: "unplaced", reason: e.message };
-        }
-        throw e;
-    }
+    return placeUnlessUnrecognized(() => identifyEntryPoints(machineCode, image.code, table, functions));
 }
 
 const sslLibrary = 16;
@@ -129,9 +119,6 @@ const readCoreReasons = [
 const readReasons = [reasons.shouldNotHaveBeenCalled];
 const newSessionReasons = [reasons.nullSslContext, reasons.contextHasNoDefaultVersion, reasons.mallocFailure];
 const setHostNameReasons = [reasons.invalidServerName, reasons.mallocFailure];
-
-class UnrecognizedCode extends Error {
-}
 
 function identifyEntryPoints(
     machineCode: MachineCode,

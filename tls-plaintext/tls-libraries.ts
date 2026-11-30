@@ -1,3 +1,5 @@
+import { ChromiumQuicStreams, locateChromiumQuic, type ChromiumQuicEntryPoints } from "./chromium-quic.js";
+import { FunctionTables, type Placement } from "./code-recognition.js";
 import { ConscryptSockets } from "./conscrypt-sockets.js";
 import { readExecutableImage } from "./executable-image.js";
 import { NetworkFrameworkTap } from "./network-framework.js";
@@ -132,30 +134,43 @@ class TlsInterceptor {
         if (image === null) {
             return;
         }
-        const location = locateStaticBoringSsl(image);
-        switch (location.kind) {
-            case "absent":
-                return;
-            case "unplaced":
-                this.#observer.onLibrary({ module: module.name, backend: staticBackend, status: `Not hooked: ${location.reason}` });
-                return;
-            case "placed":
-                this.#hookEntryPoints(module, location.entryPoints);
-                this.#observer.onLibrary({ module: module.name, backend: staticBackend, status: placedStatus(location.entryPoints) });
-                return;
+        const tables = FunctionTables.of(image);
+        const boringSsl = locateStaticBoringSsl(image, tables);
+        if (boringSsl.kind === "absent") {
+            return;
         }
+        const hooked: HookedModule = { listeners: [], functions: [] };
+        this.#hookedModules.set(module.path, hooked);
+        if (boringSsl.kind === "placed") {
+            this.#hookEntryPoints(module, hooked, boringSsl.entryPoints);
+        }
+        this.#observer.onLibrary({ module: module.name, backend: staticBackend, status: placementStatus(boringSsl, placedStatus) });
+
+        const quic = locateChromiumQuic(image, tables);
+        if (quic.kind === "absent") {
+            return;
+        }
+        if (quic.kind === "placed") {
+            this.#hookChromiumQuic(module, hooked, quic.entryPoints);
+        }
+        this.#observer.onLibrary({ module: module.name, backend: chromiumQuicBackend, status: placementStatus(quic, () => "Hooked") });
     }
 
-    #hookEntryPoints(module: Module, entryPoints: BoringSslEntryPoints): void {
+    #hookEntryPoints(module: Module, hooked: HookedModule, entryPoints: BoringSslEntryPoints): void {
         const serverNames = new Map<string, string>();
         const library = staticBoringSslLibrary(module, serverNames);
-        const hooked: HookedModule = { listeners: [], functions: [] };
         this.#attachTransfer(hooked, entryPoints.read, library, "received", returnedLength);
         this.#attachTransfer(hooked, entryPoints.write, library, "sent", returnedLength);
         this.#attachHandshake(hooked, entryPoints.doHandshake, library);
         this.#attachSessionCreation(hooked, entryPoints.newSession, serverNames);
         this.#attachServerNaming(hooked, entryPoints.setHostName, serverNames);
-        this.#hookedModules.set(module.path, hooked);
+    }
+
+    #hookChromiumQuic(module: Module, hooked: HookedModule, entryPoints: ChromiumQuicEntryPoints): void {
+        const streams = new ChromiumQuicStreams(module, this.#observer);
+        this.#attach(hooked, entryPoints.processFrames, streams.processFrames);
+        this.#attach(hooked, entryPoints.deliverStreamFrame, streams.deliverStreamFrame);
+        this.#attach(hooked, entryPoints.appendStreamFrame, streams.appendStreamFrame);
     }
 
     #attachTransfer(
@@ -349,6 +364,11 @@ function alpnProtocol(selectedAlpn: AlpnGetter, session: NativePointer): string 
 }
 
 const staticBackend = "Static BoringSSL, found by its error reports";
+const chromiumQuicBackend = "Chromium's QUIC, found by its error messages";
+
+function placementStatus<T>(placement: Placement<T>, describePlaced: (entryPoints: T) => string): string {
+    return (placement.kind === "placed") ? describePlaced(placement.entryPoints) : `Not hooked: ${placement.reason}`;
+}
 
 function placedStatus(entryPoints: BoringSslEntryPoints): string {
     const hooked = [

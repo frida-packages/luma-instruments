@@ -29,6 +29,20 @@ functions that look like `SSL_read`, it hooks nothing in that module and says
 why. It looks only in modules that come with the application, not in the
 operating system's own, and it takes about 25 ms for a Flutter engine.
 
+Chromium's QUIC, which Chrome, WebView and Cronet use for HTTP/3, protects its
+packets itself and borrows BoringSSL only for the handshake, so in a module
+with a static BoringSSL the instrument also looks for the QUIC stack, the same
+way: by messages only it carries. The error that reading a STREAM frame
+reports when the frame is too long marks the code that parses STREAM frames;
+the one that writing a STREAM frame reports when it cannot write the stream id
+marks the code that serializes them; and the reason a QUIC connection closes
+on unencrypted stream data marks the connection's handler for STREAM frames.
+The instrument takes each STREAM frame's data as the handler is handed it and
+as it is serialized into a packet, reading the frame as quiche's
+`QuicStreamFrame` lays it out, and finding the data in the packet by which of
+the packet writer's fields grew. Data that is sent again is captured once, and
+data that arrives ahead of a gap waits for it.
+
 On macOS and iOS, URLSession and `NWConnection` go through Network.framework,
 whose TLS is Apple's `libboringssl.dylib` over TCP and its own QUIC stack for
 HTTP/3, which protects its packets without calling `SSL_write`. So there the
@@ -60,9 +74,10 @@ Python's `libssl` when a script first imports `ssl`.
   on either starts its count again from zero.
 - **Libraries**: each module with a TLS library in it, how it was found
   (exported calls, a static BoringSSL, or Network.framework), and what was
-  hooked in it, or why nothing was. Network.framework's row also says how
-  many connections, reads and receiving connection groups it found already
-  open.
+  hooked in it, or why nothing was. A module with Chromium's QUIC beside its
+  static BoringSSL has a second row for the QUIC stack. Network.framework's
+  row also says how many connections, reads and receiving connection groups
+  it found already open.
 - **Connections**: one row per TLS session, with the server name the client
   asked for (SNI), the peer address, the module whose TLS library carries it,
   the protocol version and the
@@ -129,8 +144,9 @@ first bytes.
 
 A QUIC connection is one stream, and each chunk says which QUIC stream it
 belongs to as its `channel`, so that Luma can follow HTTP/3's request, control
-and QPACK streams apart. Network.framework says which QUIC stream a chunk is
-on; when it has yet to open the stream for a chunk being sent, the chunk waits
+and QPACK streams apart, with `h3` as its protocol. Chromium's QUIC says which
+stream a frame is on. Network.framework says which QUIC stream a chunk is on;
+when it has yet to open the stream for a chunk being sent, the chunk waits
 until Network.framework is done with it, along with what is sent after it in
 the same context. URLSession sends on its QPACK encoder and decoder streams
 through a context that never learns its stream's number, so for those the
@@ -169,10 +185,15 @@ Changing a setting takes effect at once, without hooking anything again.
 
 ## What it does not cover
 
-- **QUIC outside Network.framework**, where the QUIC stack protects its own
-  packets and borrows the TLS library only for the handshake. Such a
-  connection shows up in the table, but its byte counts stay at zero and no
-  payloads are captured.
+- **QUIC outside Network.framework and Chromium**, where the QUIC stack
+  protects its own packets and borrows the TLS library only for the
+  handshake. Such a connection shows up in the table, but its byte counts stay
+  at zero and no payloads are captured.
+- **The server of a connection over Chromium's QUIC.** Nothing ties it to the
+  TLS session that named the server, so its stream is named by the module and
+  a session number. The stream ends when the instrument stops, or when the
+  connection's packet parser handles an Initial packet again, which only a new
+  connection in the old one's memory sends.
 - **What Network.framework carried before the instrument started.** A
   connection found already open is followed from its next chunk, and a QUIC
   stream whose first bytes went by unseen, such as HTTP/3's control and QPACK

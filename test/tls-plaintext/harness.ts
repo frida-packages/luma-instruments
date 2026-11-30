@@ -1,5 +1,7 @@
 /// <reference path="./instrument-typings.d.ts" />
 
+import { locateChromiumQuic } from "../../tls-plaintext/chromium-quic.js";
+import { FunctionTables } from "../../tls-plaintext/code-recognition.js";
 import { readExecutableImage } from "../../tls-plaintext/executable-image.js";
 import { instrument } from "../../tls-plaintext/main.js";
 import { locateStaticBoringSsl } from "../../tls-plaintext/static-boringssl.js";
@@ -97,11 +99,12 @@ function findHookableFunctions(): Map<string, NativePointer> {
 function staticEntryPoints(module: Module): [string, NativePointer][] {
     const bundled = !module.path.startsWith("/System/") && !module.path.startsWith("/usr/lib/");
     const image = (bundled && module.findExportByName("SSL_read") === null) ? readExecutableImage(module.base) : null;
-    const location = (image !== null) ? locateStaticBoringSsl(image) : null;
-    if (location?.kind !== "placed") {
+    if (image === null) {
         return [];
     }
-    return Object.entries(location.entryPoints)
+    const tables = FunctionTables.of(image);
+    return [locateStaticBoringSsl(image, tables), locateChromiumQuic(image, tables)]
+        .flatMap(location => (location.kind === "placed") ? Object.entries(location.entryPoints) : [])
         .filter((entry): entry is [string, NativePointer] => entry[1] !== null)
         .map(([name, address]) => [`static ${name}`, address]);
 }

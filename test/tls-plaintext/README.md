@@ -108,10 +108,12 @@ chunks for that, with `"chunkLimit":65536`.
 `recognize.py` maps engine binaries into Frida's own process, as a loader
 would, and runs the instrument's recognition on each slice, with no app
 running. Each argument is `LABEL=PATH`; a fat Mach-O is tried slice by slice.
-`--verbose` lists every function found reporting errors from `ssl_lib.cc`,
-with its reasons. `--expect=static-boringssl-expected.json` compares each
-result with what was found when the binaries below were checked by hand, the
-Flutter SDK's ones against its symbols, and fails on any difference:
+Where a binary carries Chromium's QUIC, its entry points follow, as
+`LABEL.ARCHITECTURE.quic`. `--verbose` lists every function found reporting
+errors from `ssl_lib.cc`, with its reasons.
+`--expect=static-boringssl-expected.json` compares each result with what was
+found when the binaries below were checked by hand, the Flutter SDK's ones
+against its symbols, and fails on any difference:
 
 ```sh
 python3 test/tls-plaintext/recognize.py \

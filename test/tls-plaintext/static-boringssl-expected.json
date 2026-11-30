@@ -178,5 +178,37 @@
       "newSession": null,
       "setHostName": null
     }
+  },
+  "chrome-158.0.8127.92-android.arm64.quic": {
+    "kind": "placed",
+    "entryPoints": {
+      "processFrames": "0x523e6a8",
+      "deliverStreamFrame": "0x521eba0",
+      "appendStreamFrame": "0x523c524"
+    }
+  },
+  "webview-157.0.8103.50-android.arm64.quic": {
+    "kind": "placed",
+    "entryPoints": {
+      "processFrames": "0x63e3ce4",
+      "deliverStreamFrame": "0x63c3720",
+      "appendStreamFrame": "0x63e1b60"
+    }
+  },
+  "cronet-143.0.7445.0-android.arm64.quic": {
+    "kind": "placed",
+    "entryPoints": {
+      "processFrames": "0x5745d0",
+      "deliverStreamFrame": "0x550224",
+      "appendStreamFrame": "0x579e08"
+    }
+  },
+  "play-services-cronet-158.0.8127.22-android.arm64.quic": {
+    "kind": "placed",
+    "entryPoints": {
+      "processFrames": "0x650624",
+      "deliverStreamFrame": "0x62a51c",
+      "appendStreamFrame": "0x655aa4"
+    }
   }
 }

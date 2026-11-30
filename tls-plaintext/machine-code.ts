@@ -2,6 +2,7 @@ import type { CodeArchitecture, FunctionExtent } from "./executable-image.js";
 
 export interface MachineCode {
     findCallsPassing(code: MemoryRange[], address: NativePointer): PassingCall[];
+    findReferencesTo(code: MemoryRange[], address: NativePointer): NativePointer[];
     callees(caller: FunctionExtent): NativePointer[];
     findCallsTo(code: MemoryRange[], callee: NativePointer): NativePointer[];
     passesOwnArguments(caller: FunctionExtent, site: NativePointer, count: number): boolean;
@@ -50,6 +51,10 @@ const arm64: MachineCode = {
         return found;
     },
 
+    findReferencesTo(code, address) {
+        return findArm64AddressReferences(code, address).map(load => load.address);
+    },
+
     callees(caller) {
         const words = new Uint32Array(caller.start.readByteArray(byteDistance(caller.start, caller.end) & ~3)!);
         return [...words].flatMap((word, i) => (isArm64BranchWithLink(word) || isArm64Branch(word))
@@ -67,14 +72,15 @@ const arm64: MachineCode = {
     },
 
     findCallTargets(code) {
-        return code.flatMap(range => Memory.scanSync(range.base, range.size, arm64BranchWithLinkPattern))
-            .map(match => match.address)
-            .filter(site => (site.toUInt32() & 3) === 0)
-            .map(site => arm64BranchTarget(site, site.readU32()));
+        const calls = code.flatMap(range => scanWords(range, arm64BranchWithLinkPattern));
+        const tailCalls = code.flatMap(range => scanWords(range, arm64BranchPattern)
+            .filter(site => site.compare(range.base) > 0 && isArm64Epilogue(site.sub(4).readU32())));
+        return [...calls, ...tailCalls].map(site => arm64BranchTarget(site, site.readU32()));
     },
 };
 
 const arm64BranchWithLinkPattern = wordPattern(0x94000000, 0xfc000000);
+const arm64BranchPattern = wordPattern(0x14000000, 0xfc000000);
 
 interface AddressLoad {
     address: NativePointer;
@@ -86,14 +92,16 @@ const arm64AddImmediateMask = 0xfffffc00;
 const arm64PageLoadWindow = 8;
 
 function findArm64AddressLoads(code: MemoryRange[], address: NativePointer): AddressLoad[] {
+    return findArm64AddressReferences(code, address).filter(load => load.register < argumentRegisterCount);
+}
+
+function findArm64AddressReferences(code: MemoryRange[], address: NativePointer): AddressLoad[] {
     const pageOffset = address.and(0xfff).toUInt32();
     const page = address.sub(pageOffset);
     const pattern = wordPattern(arm64AddImmediate | (pageOffset << 10), arm64AddImmediateMask);
-    return code.flatMap(range => Memory.scanSync(range.base, range.size, pattern))
-        .map(match => match.address)
-        .filter(add => (add.toUInt32() & 3) === 0 && arm64PageLoadPrecedes(add, page))
-        .map(add => ({ address: add, register: add.readU32() & 0x1f }))
-        .filter(load => load.register < argumentRegisterCount);
+    return code.flatMap(range => scanWords(range, pattern))
+        .filter(add => arm64PageLoadPrecedes(add, page))
+        .map(add => ({ address: add, register: add.readU32() & 0x1f }));
 }
 
 function arm64PageLoadPrecedes(add: NativePointer, page: NativePointer): boolean {
@@ -168,6 +176,18 @@ function isArm64Prologue(word: number, argumentCount: number): boolean {
     return hint || storePair || storeRegister || ((addImmediate || moveRegister) && (word & 0x1f) >= argumentCount);
 }
 
+function scanWords(range: MemoryRange, pattern: string): NativePointer[] {
+    return Memory.scanSync(range.base, range.size, pattern)
+        .map(match => match.address)
+        .filter(site => (site.toUInt32() & 3) === 0);
+}
+
+function isArm64Epilogue(word: number): boolean {
+    const authenticateReturn = word >>> 0 === 0xd50323bf;
+    const popFrame = ((word & 0xffc07fff) >>> 0) === 0xa8c07bfd;
+    return authenticateReturn || popFrame;
+}
+
 function isArm64PageAddress(word: number): boolean {
     return ((word & 0x9f000000) >>> 0) === 0x90000000;
 }
@@ -218,6 +238,7 @@ const x64ShortJumpLength = 2;
 const x64ArgumentRegisters = new Map([[7, 0], [6, 1], [2, 2], [1, 3], [8, 4], [9, 5]]);
 const x64PathRegisterLeas = ["0d", "15"].map(modrm => ({ bytes: `48 8d ${modrm}`, mask: "ff ff ff", length: x64LeaLength }));
 const x64Call = { bytes: "e8", mask: "ff", length: x64CallLength };
+const x64AnyRegisterLea = { bytes: "48 8d 05", mask: "fb ff c7", length: x64LeaLength };
 const int32Range = 2 ** 31;
 const x64SubtractFromStackPointer = 0xec;
 const x64EndBranch = 0xfa1e0ff3;
@@ -233,6 +254,10 @@ const x64: MachineCode = {
             }
         }
         return found;
+    },
+
+    findReferencesTo(code, address) {
+        return code.flatMap(range => findX64RelativeReferences(range, address, x64AnyRegisterLea));
     },
 
     callees(caller) {

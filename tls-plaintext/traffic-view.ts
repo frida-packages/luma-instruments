@@ -35,7 +35,7 @@ export class TrafficView {
     }
 
     showLibrary(report: LibraryReport): void {
-        this.#librariesTable.upsertRow({ id: report.module, cells: { ...report } });
+        this.#librariesTable.upsertRow({ id: `${report.module} ${report.backend}`, cells: { ...report } });
     }
 
     showConnection(connection: Connection): void {

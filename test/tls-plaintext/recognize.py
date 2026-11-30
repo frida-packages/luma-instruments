@@ -36,11 +36,14 @@ def main():
             if verbose:
                 for f in sorted(result["errorFunctions"], key=lambda f: int(f["start"], 16)):
                     print(f"    {f['start']} {sorted(f['reasons'])} via {f['reporters']}")
+            if result["quic"]["kind"] != "absent":
+                print(f"{name}.quic: {json.dumps(result['quic'])}", flush=True)
             if expected is not None:
-                want = expected.get(name)
-                if want != result["location"]:
-                    print(f"    MISMATCH, expected {json.dumps(want)}", flush=True)
-                    failures += 1
+                for key, found in [(name, result["location"]), (f"{name}.quic", result["quic"])]:
+                    want = expected.get(key, {"kind": "absent"} if key.endswith(".quic") else None)
+                    if want != found:
+                        print(f"    MISMATCH in {key}, expected {json.dumps(want)}", flush=True)
+                        failures += 1
     script.unload()
     session.detach()
     if expected is not None:

@@ -1,3 +1,5 @@
+import { locateChromiumQuic } from "../../tls-plaintext/chromium-quic.js";
+import { FunctionTables } from "../../tls-plaintext/code-recognition.js";
 import { readExecutableImage } from "../../tls-plaintext/executable-image.js";
 import { machineCodeFor } from "../../tls-plaintext/machine-code.js";
 import { findErrorReportingFunctions, locateStaticBoringSsl } from "../../tls-plaintext/static-boringssl.js";
@@ -7,19 +9,22 @@ rpc.exports = {
         const file = File.readAllBytes(path).slice(sliceOffset, sliceOffset + sliceSize);
         const base = mapImage(file);
         const image = readExecutableImage(base)!;
+        const tables = FunctionTables.of(image);
         const started = Date.now();
-        const location = locateStaticBoringSsl(image);
+        const location = locateStaticBoringSsl(image, tables);
         const elapsed = Date.now() - started;
+        const quic = locateChromiumQuic(image, tables);
         return {
             architecture: image.architecture,
             elapsed,
             location: describeLocation(location, base),
+            quic: describeLocation(quic, base),
             errorFunctions: listErrorFunctions(image, base),
         };
     },
 };
 
-function describeLocation(location: ReturnType<typeof locateStaticBoringSsl>, base: NativePointer) {
+function describeLocation(location: ReturnType<typeof locateStaticBoringSsl | typeof locateChromiumQuic>, base: NativePointer) {
     if (location.kind !== "placed") {
         return location;
     }
