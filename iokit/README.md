@@ -49,26 +49,36 @@ up and matching dictionary, and **Registry properties read** a row per entry
 class and key, each with how often and the last result or value. These three
 survive a reload of the instrument, and **Clear** in each header empties it.
 
-Each call, open, close, mapping, lookup and property read also becomes an event
-in Luma's event stream, and a line in the **Recent activity** console, starting
-with its number. Type a number there to show it in full; the last 500 can be
-shown this way. **Clear** empties the console and forgets them. Calls over the
-**Method calls shown per second** are counted in the tables and not shown, and
-a line says how many there were.
+Each connection is a stream in Luma's event stream, which **Conversations**
+shows as a column of cards headed by its user client class and `IOKit`. A
+call is a request card headed by its selector, with the input scalars as
+fields and the input struct as its body, and its response is linked to it:
+headed by the selector and the result, with the output scalars and the call's
+duration as fields and the output struct as its body when it succeeded. A
+struct longer than the setting keeps its start, and a field says its full
+length. Opening a connection, mapping its memory and closing it are
+notifications on it, and closing it ends the stream. The detail pane shows
+each call's number in **Recent activity**, how many output scalars and struct
+bytes the caller made room for, and the backtrace when backtraces are
+switched on.
+
+Lookups, property reads and opens that failed are events in the event stream
+instead:
 
 | Field | Meaning |
 | --- | --- |
-| `kind` | `call`, `open`, `close`, `map`, `lookup` or `property` |
+| `kind` | `open`, `lookup` or `property` |
 | `seq` | The number in **Recent activity** |
-| `port`, `userClient`, `service` | The connection, for calls, opens, closes and mappings |
-| `selector`, `async` | The method called, and whether through `IOConnectCallAsyncMethod` |
-| `input`, `output` | `scalars` and `struct`; a struct longer than the setting keeps its start, with its full `length` |
-| `outputCapacity` | How many output scalars and struct bytes the caller made room for |
-| `result` | `success`, or the code and what it means, such as `0xe00002c2 (iokit/common) invalid argument` |
-| `durationUs` | How long the call took |
-| `via`, `matching` | For lookups, the function and the matching dictionary or path |
+| `service`, `entryId`, `type`, `result` | For an open that failed |
+| `via`, `matching`, `result` | For lookups, the function, the matching dictionary or path, and what was found |
 | `entry`, `entryId`, `key`, `value` | For property reads |
 | `backtrace` | Where it was called from, when backtraces are switched on |
+
+Each of them, calls and the rest, also has a line in the **Recent activity**
+console, starting with its number. Type a number there to show it in full; the
+last 500 can be shown this way. **Clear** empties the console and forgets them.
+Calls over the **Method calls shown per second** are counted in the tables and
+not shown, and a line says how many there were.
 
 Registry values become JavaScript values: dictionaries become objects, arrays
 arrays, strings strings, numbers numbers (or 64-bit integers when too large),
@@ -135,7 +145,7 @@ in the other widgets or as events, apart from the connections it opens.
 - **Bytes kept per struct or data value**: structs and data longer than this
   keep only their start, and are shown with their full length.
 - **Method calls shown per second**: the most calls converted, added to the
-  console and to the event stream in a second, 100 by default. Those over it
+  console and to their conversations in a second, 100 by default. Those over it
   are still counted in the tables.
 
 Changing a setting takes effect at once.

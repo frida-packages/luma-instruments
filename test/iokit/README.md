@@ -11,7 +11,7 @@ number, it also makes that many calls in a burst each second and prints how
 long they took.
 
 `harness.ts` loads the instrument into it with a fake `ctx` that prints every
-event and widget call. The first line of the log must say it found two
+event, stream message and widget call. The first line of the log must say it found two
 connections the process already held, IOSurface's own and the target's, both
 `IOSurfaceRootUserClient` on `IOSurfaceRoot`. Through the explorer it lists `:help`, finds and opens
 IOSurfaceRoot, probes selectors 0 to 40, calls one, walks the registry up and
@@ -25,7 +25,7 @@ console says how many were only counted, and disposes the instrument after 12
 seconds. Nothing may be printed after `disposed`, and no event may exceed the
 depth Luma shows.
 
-`stress.ts` counts events instead of printing them, for a target started with
+`stress.ts` counts events and stream messages instead of printing them, for a target started with
 a burst size.
 
 `luma.d.ts` is what Luma generates for the instrument's settings and widgets.

@@ -8,6 +8,10 @@ const ctx = {
     emit() {
         events++;
     },
+    openStream() {
+        const carry = () => ++events;
+        return { sentMessage: carry, receivedMessage: carry, close() {} };
+    },
     widget() {
         return new Proxy({}, { get: () => () => {} });
     },

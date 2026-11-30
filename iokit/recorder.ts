@@ -1,5 +1,6 @@
 import { type LookupBoard, lookupBoard, type MethodBoard, methodBoard, type PropertyBoard, propertyBoard } from "./boards.js";
 import { clockTime, type Connection, type ConnectionBook, portText } from "./connections.js";
+import { type ConnectionObservation, Conversations } from "./conversations.js";
 import { describeEntry, resultText, SUCCESS } from "./iokit.js";
 import { lengthOf } from "./kept-bytes.js";
 import type { RateWindow } from "./rate-window.js";
@@ -55,6 +56,7 @@ export class Recorder {
     readonly #methods: MethodBoard;
     readonly #lookups: LookupBoard;
     readonly #properties: PropertyBoard;
+    readonly #conversations: Conversations;
     #queue: Observation[] = [];
     #flushTimer: ReturnType<typeof setTimeout> | null = null;
     #reportTimer: ReturnType<typeof setTimeout> | null = null;
@@ -70,6 +72,7 @@ export class Recorder {
         this.#methods = methodBoard(ctx.widget("methods"), restored.methods);
         this.#lookups = lookupBoard(ctx.widget("lookups"), restored.lookups);
         this.#properties = propertyBoard(ctx.widget("properties"), restored.properties);
+        this.#conversations = new Conversations(ctx);
     }
 
     announce(existing: number): void {
@@ -179,7 +182,11 @@ export class Recorder {
     #show(observation: Observation): void {
         const seq = this.#nextSeq++;
         const event = eventOf(observation, seq);
-        this.#ctx.emit(event);
+        if (isOnConnection(observation)) {
+            this.#conversations.carry(observation, detailsOf(event));
+        } else {
+            this.#ctx.emit(event);
+        }
         this.#ctx.widget("log").appendOutput(`#${seq} ${clockTime(observation.time)} ${logLineOf(observation)}`);
         this.#recallable.set(seq, event);
         if (this.#recallable.size > RECALLABLE_EVENTS) {
@@ -276,6 +283,29 @@ function connectionFields(connection: Connection): { port: number; userClient: s
         port: connection.port,
         userClient: connection.userClient,
         service: (connection.service !== null) ? describeEntry(connection.service) : "",
+    };
+}
+
+function isOnConnection(observation: Observation): observation is ConnectionObservation {
+    switch (observation.kind) {
+        case "call":
+        case "close":
+        case "map":
+            return true;
+        case "open":
+            return observation.connection !== null;
+        case "lookup":
+        case "property":
+            return false;
+    }
+}
+
+function detailsOf(event: ActivityEvent): object {
+    const { seq, backtrace } = event;
+    return {
+        seq,
+        ...((event.kind === "call") ? { outputCapacity: event.outputCapacity } : {}),
+        ...((backtrace !== undefined) ? { backtrace } : {}),
     };
 }
 
