@@ -3,6 +3,8 @@ import type { CodeArchitecture, FunctionExtent } from "./executable-image.js";
 export interface MachineCode {
     findCallsPassing(code: MemoryRange[], address: NativePointer): PassingCall[];
     calls(caller: FunctionExtent, callee: NativePointer): boolean;
+    findCallsTo(code: MemoryRange[], callee: NativePointer): NativePointer[];
+    passesOwnArguments(caller: FunctionExtent, site: NativePointer, count: number): boolean;
 }
 
 export interface PassingCall {
@@ -51,6 +53,15 @@ const arm64: MachineCode = {
         const words = new Uint32Array(caller.start.readByteArray(byteDistance(caller.start, caller.end) & ~3)!);
         return words.some((word, i) => (isArm64BranchWithLink(word) || isArm64Branch(word))
             && arm64BranchTarget(caller.start.add(i * 4), word).equals(callee));
+    },
+
+    findCallsTo(code, callee) {
+        return findArm64CallsTo(code, callee);
+    },
+
+    passesOwnArguments(caller, site, count) {
+        const words = new Uint32Array(caller.start.readByteArray(byteDistance(caller.start, site))!);
+        return words.every(word => isArm64Prologue(word, count));
     },
 };
 
@@ -137,6 +148,15 @@ function findArm64CallsTo(code: MemoryRange[], callee: NativePointer): NativePoi
         && arm64BranchTarget(site, site.readU32()).equals(callee));
 }
 
+function isArm64Prologue(word: number, argumentCount: number): boolean {
+    const hint = ((word & 0xfffff01f) >>> 0) === 0xd503201f;
+    const storePair = ((word & 0x3e400000) >>> 0) === 0x28000000;
+    const storeRegister = ((word & 0xbfc00000) >>> 0) === 0xb9000000;
+    const addImmediate = ((word & 0x1f000000) >>> 0) === 0x11000000;
+    const moveRegister = ((word & 0x7fe0ffe0) >>> 0) === 0x2a0003e0;
+    return hint || storePair || storeRegister || ((addImmediate || moveRegister) && (word & 0x1f) >= argumentCount);
+}
+
 function isArm64PageAddress(word: number): boolean {
     return ((word & 0x9f000000) >>> 0) === 0x90000000;
 }
@@ -185,8 +205,11 @@ const x64LeaLength = 7;
 const x64CallLength = 5;
 const x64ShortJumpLength = 2;
 const x64ArgumentRegisters = new Map([[7, 0], [6, 1], [2, 2], [1, 3], [8, 4], [9, 5]]);
-const x64PathRegisterEncodings = ["0d", "15"];
+const x64PathRegisterLeas = ["0d", "15"].map(modrm => ({ bytes: `48 8d ${modrm}`, mask: "ff ff ff", length: x64LeaLength }));
+const x64Call = { bytes: "e8", mask: "ff", length: x64CallLength };
 const int32Range = 2 ** 31;
+const x64SubtractFromStackPointer = 0xec;
+const x64EndBranch = 0xfa1e0ff3;
 
 const x64: MachineCode = {
     findCallsPassing(code, address) {
@@ -213,20 +236,46 @@ const x64: MachineCode = {
         }
         return false;
     },
+
+    findCallsTo(code, callee) {
+        return code.flatMap(range => findX64RelativeReferences(range, callee, x64Call));
+    },
+
+    passesOwnArguments(caller, site, count) {
+        let cursor = caller.start;
+        while (cursor.compare(site) < 0) {
+            const length = x64PrologueLength(cursor, count);
+            if (length === null) {
+                return false;
+            }
+            cursor = cursor.add(length);
+        }
+        return cursor.equals(site);
+    },
 };
 
 function findX64AddressLoads(range: MemoryRange, address: NativePointer): AddressLoad[] {
+    return x64PathRegisterLeas.flatMap(lea => findX64RelativeReferences(range, address, lea))
+        .map(lea => ({ address: lea, register: x64ArgumentRegisters.get(x64LeaRegister(lea)) }))
+        .filter((load): load is AddressLoad => load.register !== undefined);
+}
+
+interface X64RelativeEncoding {
+    bytes: string;
+    mask: string;
+    length: number;
+}
+
+function findX64RelativeReferences(range: MemoryRange, target: NativePointer, encoding: X64RelativeEncoding): NativePointer[] {
     return scanRelativeWindows(range, x64ReferenceWindow, (windowStart, windowEnd) => {
-        const largest = signedDistance(windowStart.add(x64LeaLength), address);
-        const smallest = signedDistance(windowEnd.sub(1).add(x64LeaLength), address);
+        const largest = signedDistance(windowStart.add(encoding.length), target);
+        const smallest = signedDistance(windowEnd.sub(1).add(encoding.length), target);
         if (largest < -int32Range || smallest >= int32Range) {
             return [];
         }
         return [...new Set([smallest, largest].map(distance => (distance >>> 16) & 0xffff))]
-            .flatMap(high => x64PathRegisterEncodings.map(modrm => `48 8d ${modrm} ?? ?? ${hexByte(high & 0xff)} ${hexByte(high >>> 8)}`));
-    }).filter(lea => offsetBy(lea.add(x64LeaLength), lea.add(3).readS32()).equals(address))
-        .map(lea => ({ address: lea, register: x64ArgumentRegisters.get(x64LeaRegister(lea)) }))
-        .filter((load): load is AddressLoad => load.register !== undefined);
+            .map(high => `${encoding.bytes} 00 00 ${hexByte(high & 0xff)} ${hexByte(high >>> 8)} : ${encoding.mask} 00 00 ff ff`);
+    }).filter(site => offsetBy(site.add(encoding.length), site.add(encoding.length - 4).readS32()).equals(target));
 }
 
 function x64LeaRegister(lea: NativePointer): number {
@@ -293,6 +342,29 @@ function forgetX64Constant(constants: Map<number, number>, register: number): vo
     if (argument !== undefined) {
         constants.delete(argument);
     }
+}
+
+function x64PrologueLength(cursor: NativePointer, argumentCount: number): number | null {
+    const prefix = cursor.readU8();
+    const rex = ((prefix & 0xf0) === 0x40) ? prefix : 0;
+    const opcodeAddress = (rex !== 0) ? cursor.add(1) : cursor;
+    const opcode = opcodeAddress.readU8();
+    const modrm = opcodeAddress.add(1).readU8();
+    const prefixLength = (rex !== 0) ? 1 : 0;
+    if (opcode >= 0x50 && opcode <= 0x57) {
+        return prefixLength + 1;
+    }
+    if (isX64RegisterToRegister(opcode, modrm)) {
+        const argument = x64ArgumentRegisters.get(x64RegisterToRegisterDestination(opcode, modrm, rex));
+        return (argument === undefined || argument >= argumentCount) ? prefixLength + 2 : null;
+    }
+    if (opcode === 0x83 && modrm === x64SubtractFromStackPointer) {
+        return prefixLength + 3;
+    }
+    if (rex === 0 && cursor.readU32() === x64EndBranch) {
+        return 4;
+    }
+    return null;
 }
 
 function isX64RegisterToRegister(opcode: number, modrm: number): boolean {

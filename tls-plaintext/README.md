@@ -11,13 +11,16 @@ BoringSSL and LibreSSL share:
 - BoringSSL linked statically into an application with its symbols stripped,
   as in Flutter's engine, which `dart:io`'s `HttpClient` and `HttpServer` use
 
-A stripped BoringSSL has no names to look up, so the instrument recognizes
-its functions instead. Its error reports name the source file they come from,
+A stripped BoringSSL has no names to look up, so the instrument recognizes its
+functions instead. Its error reports name the source file they come from,
 `ssl/ssl_lib.cc`, and give a reason code that BoringSSL never renumbers. The
 instrument finds the code that reports errors from that file, groups the
 reports by function, and tells `SSL_read`, `SSL_write`, `SSL_do_handshake`,
 `SSL_new` and `SSL_set_tlsext_host_name` apart by the reasons each one reports
-and by which of them calls which. When any of this is not clear, such as two
+and by which of them calls which. Where `SSL_read` is left calling `SSL_peek`,
+as in Chromium, it reports no errors of its own, so it is found as the one
+caller of `SSL_peek` that passes its own arguments on, and what Chromium only
+peeks at is not captured twice. When any of this is not clear, such as two
 functions that look like `SSL_read`, it hooks nothing in that module and says
 why. It looks only in modules that come with the application, not in the
 operating system's own, and it takes about 25 ms for a Flutter engine.

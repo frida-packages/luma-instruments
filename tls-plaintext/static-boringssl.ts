@@ -34,7 +34,7 @@ export function locateStaticBoringSsl(image: ExecutableImage): BoringSslLocation
     const machineCode = machineCodeFor(image.architecture);
     const functions = findErrorReportingFunctions(machineCode, image, image.functions, sourcePaths[0]);
     try {
-        return { kind: "placed", entryPoints: identifyEntryPoints(machineCode, functions) };
+        return { kind: "placed", entryPoints: identifyEntryPoints(machineCode, image.code, image.functions, functions) };
     } catch (e) {
         if (e instanceof UnrecognizedCode) {
             return { kind: "unplaced", reason: e.message };
@@ -124,7 +124,12 @@ const setHostNameReasons = [reasons.invalidServerName, reasons.mallocFailure];
 class UnrecognizedCode extends Error {
 }
 
-function identifyEntryPoints(machineCode: MachineCode, functions: ErrorReportingFunction[]): BoringSslEntryPoints {
+function identifyEntryPoints(
+    machineCode: MachineCode,
+    code: MemoryRange[],
+    table: FunctionTable,
+    functions: ErrorReportingFunction[],
+): BoringSslEntryPoints {
     const doHandshake = onlyOne("SSL_do_handshake", functions, f => f.reasons.has(reasons.connectionTypeNotSet));
     expectReasonsWithin("SSL_do_handshake", doHandshake, doHandshakeReasons);
 
@@ -137,17 +142,17 @@ function identifyEntryPoints(machineCode: MachineCode, functions: ErrorReporting
         && reportsAll(f, [reasons.uninitialized, reasons.handshakeFailure]));
     expectReasonsWithin("ssl_read_impl", readCore, readCoreReasons);
 
-    const read = readCore.reasons.has(reasons.shouldNotHaveBeenCalled)
+    const readOrPeek = readCore.reasons.has(reasons.shouldNotHaveBeenCalled)
         ? readCore
         : onlyOne("SSL_read", functions, f => reportsOnly(f, readReasons) && machineCode.calls(f.extent, readCore.extent.start));
 
-    const reporters = new Set([doHandshake, write, readCore, read].flatMap(f => [...f.reporters]));
+    const reporters = new Set([doHandshake, write, readCore, readOrPeek].flatMap(f => [...f.reporters]));
     if (reporters.size !== 1) {
         throw new UnrecognizedCode(`its errors go through ${reporters.size} functions`);
     }
 
     return {
-        read: read.extent.start,
+        read: readAbovePeek(machineCode, code, table, readOrPeek.extent.start) ?? readOrPeek.extent.start,
         write: write.extent.start,
         doHandshake: doHandshake.extent.start,
         newSession: optionalOne(functions, f => f.reasons.has(reasons.nullSslContext), newSessionReasons),
@@ -175,6 +180,20 @@ function expectReasonsWithin(name: string, f: ErrorReportingFunction, allowed: n
     if (!reportsOnly(f, allowed)) {
         throw new UnrecognizedCode(`${name} reports unexpected errors`);
     }
+}
+
+const sslReadArgumentCount = 3;
+
+function readAbovePeek(machineCode: MachineCode, code: MemoryRange[], table: FunctionTable, peek: NativePointer): NativePointer | null {
+    const forwardingCallers = new Set(machineCode.findCallsTo(code, peek).flatMap(site => {
+        const caller = table.functionContaining(site);
+        return (caller !== null && machineCode.passesOwnArguments(caller, site, sslReadArgumentCount)) ? [caller.start.toString()] : [];
+    }));
+    if (forwardingCallers.size > 1) {
+        throw new UnrecognizedCode(`${forwardingCallers.size} candidates for SSL_read`);
+    }
+    const [read] = forwardingCallers;
+    return (read !== undefined) ? ptr(read) : null;
 }
 
 function optionalOne(
