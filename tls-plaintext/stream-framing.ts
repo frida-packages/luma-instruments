@@ -43,6 +43,10 @@ const headerBlockReadLimit = 8192;
 const headerBlockEnd = "\r\n\r\n";
 const webSocketUpgradeHeader = /^upgrade:[ \t]*websocket[ \t]*$/im;
 
+export function startsWithHttp2Preface(data: NativePointer, length: number): boolean {
+    return length >= http2Preface.length && textAt(data, http2Preface.length) === http2Preface;
+}
+
 export function http2Framing(data: NativePointer, length: number): CustomInstrumentPlacement | null {
     const start = http2FramesStart(new Uint8Array(data.readByteArray(length)!));
     return (start !== null) ? { pattern: "http2.pat", type: "Http2Frame", offset: start } : null;

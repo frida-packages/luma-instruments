@@ -1,5 +1,5 @@
 import type { Http1StartLine } from "./http1-start-line.js";
-import { http2Framing, webSocketFraming, webSocketFramesStart, type StreamSwitch } from "./stream-framing.js";
+import { http2Framing, startsWithHttp2Preface, webSocketFraming, webSocketFramesStart, type StreamSwitch } from "./stream-framing.js";
 import type { Direction, SessionDetails, TlsLibrary } from "./tls-libraries.js";
 
 export class Connection {
@@ -15,6 +15,7 @@ export class Connection {
     readonly #library: TlsLibrary;
     readonly #framedDirections = new Set<Direction>();
     #isWebSocket = false;
+    #sentHttp2Preface = false;
 
     constructor(id: string, session: NativePointer, library: TlsLibrary, details: SessionDetails) {
         this.id = id;
@@ -76,15 +77,18 @@ export class Connection {
         if (this.#framedDirections.has(direction)) {
             return undefined;
         }
-        const streamSwitch = this.#switchFrom(data, length, startLine);
+        const streamSwitch = this.#switchFrom(direction, data, length, startLine);
         if (streamSwitch !== undefined) {
             this.#framedDirections.add(direction);
         }
         return streamSwitch;
     }
 
-    #switchFrom(data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {
-        if (this.details.alpn === "h2") {
+    #switchFrom(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {
+        if (direction === "sent" && startsWithHttp2Preface(data, length)) {
+            this.#sentHttp2Preface = true;
+        }
+        if (this.details.alpn === "h2" || this.#sentHttp2Preface) {
             const framing = http2Framing(data, length);
             return (framing !== null) ? { framing } : undefined;
         }

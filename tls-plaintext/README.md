@@ -88,16 +88,18 @@ dump, which it can decode with a pattern. Where the instrument recognizes the
 framing, it tells Luma which frame type the chunks in each direction are made
 of and where the first frame starts, and Luma follows the frames from there:
 
-- **HTTP/2**, on a connection whose ALPN is `h2`: `Http2Frame` from
-  `http2.pat`, after the 24-byte connection preface in the client's first
-  chunk, and otherwise from the first chunk in which a chain of frame headers
-  that HTTP/2 allows (a known type, flags and length that type takes, the
-  stream it must or must not be on, the reserved bit clear) runs exactly to
-  the chunk's end, or through at least two frames. That finds where frames
-  start in a connection opened before the instrument started too, from a
-  chunk that holds whole frames rather than from the middle of one. Each
-  frame shows its header and its payload by type; a header block stays as
-  bytes, since decompressing it takes the connection's HPACK state.
+- **HTTP/2**, on a connection whose ALPN is `h2`, or which the client opened
+  with HTTP/2's connection preface, as with a static BoringSSL, whose ALPN is
+  not known: `Http2Frame` from `http2.pat`, after the 24-byte connection
+  preface in the client's first chunk, and otherwise from the first chunk in
+  which a chain of frame headers that HTTP/2 allows (a known type, flags and
+  length that type takes, the stream it must or must not be on, the reserved
+  bit clear) runs exactly to the chunk's end, or through at least two frames.
+  That finds where frames start in a connection opened before the instrument
+  started too, from a chunk that holds whole frames rather than from the
+  middle of one. Each frame shows its header and its payload by type; a header
+  block stays as bytes, since decompressing it takes the connection's HPACK
+  state.
 - **WebSocket**, on an HTTP/1 connection once a `101 Switching Protocols`
   response carries `Upgrade: websocket`: `WebSocketFrame` from
   `websocket.pat`, from the end of the response's header block, and from the
@@ -175,6 +177,8 @@ Changing a setting takes effect at once, without hooking anything again.
   rather than a socket, so a connection there shows its server name and
   module only. Where the build has folded `SSL_set_tlsext_host_name` into its
   caller, as Flutter's Android engine does, the server name is missing too.
+  Without the ALPN, an HTTP/2 connection opened before the instrument started
+  is not followed as frames.
 - **HTTP/2 requests.** Payloads are HTTP/2 frames, whose headers are
   compressed, so no method, path or status is pulled out of them. The frames
   are still decoded.
