@@ -303,8 +303,10 @@ function isNetworkFramework(module: Module): boolean {
     return module.name === "Network" && module.path.startsWith(networkFrameworkFolder);
 }
 
+const platformCronetPath = "/apex/com.android.tethering/lib64/libhttpengine.so";
+
 function mayCarryStaticBoringSsl(module: Module): boolean {
-    return !systemModulePrefixes.some(prefix => module.path.startsWith(prefix));
+    return module.path === platformCronetPath || !systemModulePrefixes.some(prefix => module.path.startsWith(prefix));
 }
 
 const hostNameType = 0;

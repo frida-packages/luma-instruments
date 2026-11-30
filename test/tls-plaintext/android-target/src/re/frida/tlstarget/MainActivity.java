@@ -2,6 +2,8 @@ package re.frida.tlstarget;
 
 import android.app.Activity;
 import android.net.Uri;
+import android.net.http.HttpEngine;
+import android.net.http.HttpException;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.os.Handler;
@@ -73,6 +75,9 @@ public class MainActivity extends Activity {
                 break;
             case "cronet":
                 fetchWithCronet(startCronet());
+                break;
+            case "httpengine":
+                fetchWithHttpEngine(startHttpEngine());
                 break;
         }
     }
@@ -190,6 +195,54 @@ public class MainActivity extends Activity {
                 mainThread.postDelayed(() -> fetchWithCronet(engine), interval);
             }
         }, Executors.newSingleThreadExecutor()).build().start();
+    }
+
+    private HttpEngine startHttpEngine() {
+        return new HttpEngine.Builder(this)
+                .setEnableHttp2(true)
+                .setEnableQuic(getIntent().getBooleanExtra("quic", false))
+                .addQuicHint(Uri.parse(url).getHost(), QUIC_PORT, QUIC_PORT)
+                .build();
+    }
+
+    private void fetchWithHttpEngine(HttpEngine engine) {
+        round++;
+        engine.newUrlRequestBuilder(url, Executors.newSingleThreadExecutor(), new android.net.http.UrlRequest.Callback() {
+            private int received;
+
+            @Override
+            public void onRedirectReceived(android.net.http.UrlRequest request, android.net.http.UrlResponseInfo info, String location) {
+                request.followRedirect();
+            }
+
+            @Override
+            public void onResponseStarted(android.net.http.UrlRequest request, android.net.http.UrlResponseInfo info) {
+                request.read(ByteBuffer.allocateDirect(65536));
+            }
+
+            @Override
+            public void onReadCompleted(android.net.http.UrlRequest request, android.net.http.UrlResponseInfo info, ByteBuffer buffer) {
+                received += buffer.position();
+                buffer.clear();
+                request.read(buffer);
+            }
+
+            @Override
+            public void onSucceeded(android.net.http.UrlRequest request, android.net.http.UrlResponseInfo info) {
+                Log.i(TAG, "httpengine " + info.getNegotiatedProtocol() + " " + info.getHttpStatusCode() + " " + received + " round " + round);
+                mainThread.postDelayed(() -> fetchWithHttpEngine(engine), interval);
+            }
+
+            @Override
+            public void onFailed(android.net.http.UrlRequest request, android.net.http.UrlResponseInfo info, HttpException e) {
+                Log.e(TAG, "httpengine round " + round + " failed: " + e);
+                mainThread.postDelayed(() -> fetchWithHttpEngine(engine), interval);
+            }
+
+            @Override
+            public void onCanceled(android.net.http.UrlRequest request, android.net.http.UrlResponseInfo info) {
+            }
+        }).build().start();
     }
 
     private HttpsURLConnection openTrusting(String address) throws IOException, GeneralSecurityException {

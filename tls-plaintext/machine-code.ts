@@ -75,12 +75,18 @@ const arm64: MachineCode = {
         const calls = code.flatMap(range => scanWords(range, arm64BranchWithLinkPattern));
         const tailCalls = code.flatMap(range => scanWords(range, arm64BranchPattern)
             .filter(site => site.compare(range.base) > 0 && isArm64Epilogue(site.sub(4).readU32())));
-        return [...calls, ...tailCalls].map(site => arm64BranchTarget(site, site.readU32()));
+        const entriesAfterEnds = code.flatMap(range => [arm64SignReturnAddressPattern, arm64CallTargetPattern]
+            .flatMap(pattern => scanWords(range, pattern))
+            .filter(entry => entry.compare(range.base) > 0 && isArm64FlowEnd(entry.sub(4).readU32())));
+        const branchTargets = [...calls, ...tailCalls].map(site => arm64BranchTarget(site, site.readU32()));
+        return [...branchTargets, ...entriesAfterEnds];
     },
 };
 
 const arm64BranchWithLinkPattern = wordPattern(0x94000000, 0xfc000000);
 const arm64BranchPattern = wordPattern(0x14000000, 0xfc000000);
+const arm64SignReturnAddressPattern = wordPattern(0xd503233f, 0xffffffff);
+const arm64CallTargetPattern = wordPattern(0xd503245f, 0xffffff7f);
 
 interface AddressLoad {
     address: NativePointer;
@@ -186,6 +192,12 @@ function isArm64Epilogue(word: number): boolean {
     const authenticateReturn = word >>> 0 === 0xd50323bf;
     const popFrame = ((word & 0xffc07fff) >>> 0) === 0xa8c07bfd;
     return authenticateReturn || popFrame;
+}
+
+function isArm64FlowEnd(word: number): boolean {
+    const breakpoint = ((word & 0xffe0001f) >>> 0) === 0xd4200000;
+    const halt = ((word & 0xffe0001f) >>> 0) === 0xd4400000;
+    return isArm64Return(word) || isArm64Branch(word) || breakpoint || halt;
 }
 
 function isArm64PageAddress(word: number): boolean {

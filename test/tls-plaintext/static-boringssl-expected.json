@@ -210,5 +210,23 @@
       "deliverStreamFrame": "0x62a51c",
       "appendStreamFrame": "0x655aa4"
     }
+  },
+  "httpengine-153.0.8010.23-android.arm64": {
+    "kind": "placed",
+    "entryPoints": {
+      "read": "0x545968",
+      "write": "0x545cfc",
+      "doHandshake": "0x545620",
+      "newSession": "0x544a88",
+      "setHostName": "0x546b8c"
+    }
+  },
+  "httpengine-153.0.8010.23-android.arm64.quic": {
+    "kind": "placed",
+    "entryPoints": {
+      "processFrames": "0x4e2c20",
+      "deliverStreamFrame": "0x4bdb6c",
+      "appendStreamFrame": "0x4e7f14"
+    }
   }
 }

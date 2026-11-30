@@ -140,7 +140,7 @@ function identifyEntryPoints(
 
     const readOrPeek = readCore.reasons.has(reasons.shouldNotHaveBeenCalled)
         ? readCore
-        : readAmong(machineCode, functions.filter(f => reportsOnly(f, readReasons) && calls(machineCode, f, readCore)));
+        : readAmong(functions.filter(f => reportsOnly(f, readReasons) && calls(machineCode, f, readCore)));
 
     const reporters = new Set([doHandshake, write, readCore, readOrPeek].flatMap(f => [...f.reporters]));
     if (reporters.size !== 1) {
@@ -182,24 +182,21 @@ function expectReasonsWithin(name: string, f: ErrorReportingFunction, allowed: n
     }
 }
 
-function readAmong(machineCode: MachineCode, candidates: ErrorReportingFunction[]): ErrorReportingFunction {
+function readAmong(candidates: ErrorReportingFunction[]): ErrorReportingFunction {
     if (candidates.length === 1) {
         return candidates[0];
     }
     if (candidates.length === 2) {
-        const [first, second] = candidates.map(f => new Set(machineCode.callees(f.extent).map(target => target.toString())));
-        if (includesMore(first, second)) {
-            return candidates[0];
-        }
-        if (includesMore(second, first)) {
-            return candidates[1];
+        const [first, second] = candidates.map(f => extentSize(f.extent));
+        if (first !== second) {
+            return (first > second) ? candidates[0] : candidates[1];
         }
     }
     throw new UnrecognizedCode(`${candidates.length} candidates for SSL_read`);
 }
 
-function includesMore(larger: Set<string>, smaller: Set<string>): boolean {
-    return larger.size > smaller.size && [...smaller].every(callee => larger.has(callee));
+function extentSize(extent: FunctionExtent): number {
+    return Number(extent.end.sub(extent.start).toString());
 }
 
 const sslReadArgumentCount = 3;

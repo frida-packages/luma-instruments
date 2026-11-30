@@ -21,13 +21,16 @@ and by which of them calls which. Where `SSL_read` is left calling `SSL_peek`,
 as in Chromium, it reports no errors of its own, so it is found as the one
 caller of `SSL_peek` that passes its own arguments on, and what Chromium only
 peeks at is not captured twice. Where `SSL_peek` is whole beside it, as in
-Cronet, `SSL_read` is the one that calls all that `SSL_peek` calls and more.
-Where the binary's list of where its functions start leaves most of them out,
-as Cronet's `.eh_frame_hdr` does, the instrument adds every address that a
-call lands on, and tries again. When any of this is not clear, such as two
-functions that look like `SSL_read`, it hooks nothing in that module and says
-why. It looks only in modules that come with the application, not in the
-operating system's own, and it takes about 25 ms for a Flutter engine.
+Cronet, `SSL_read` is the larger of the two, since it also consumes what it
+read. Where the binary's list of where its functions start leaves most of them
+out, as Cronet's `.eh_frame_hdr` does, the instrument adds every address that
+a call lands on, and every entry marker (`PACIASP` or `BTI c`) that follows
+where other code ends, and tries again. When any of this is not clear, such as
+two functions that look like `SSL_read`, it hooks nothing in that module and
+says why. It looks only in modules that come with the application, not in the
+operating system's own, except Android's HttpEngine (`libhttpengine.so` in the
+Tethering module), the Cronet that apps reach through
+`android.net.http.HttpEngine`. It takes about 25 ms for a Flutter engine.
 
 Chromium's QUIC, which Chrome, WebView and Cronet use for HTTP/3, protects its
 packets itself and borrows BoringSSL only for the handshake, so in a module
@@ -251,7 +254,8 @@ arm64 and x86-64 and for Android on arm64 and x86-64, are recognized.
 
 On Android 16 on arm64, it has been tried with `HttpsURLConnection` and OkHttp
 over Conscrypt (HTTP/1.1 and HTTP/2), with WebView 157 (HTTP/1.1, HTTP/2 and
-HTTP/3), with Cronet 143 (HTTP/2 and HTTP/3) and with a Flutter app from the
-Play Store, both spawned and attached, also on connections opened before it
-started. Chrome 158 and Play services' Cronet 158 are recognized, but have not
-been tried live. iOS and Linux have not been tried.
+HTTP/3), with Cronet 143 and HttpEngine 153 (HTTP/2 and HTTP/3) and with a
+Flutter app from the Play Store, both spawned and attached, also on
+connections opened before it started. Chrome 158 and Play services' Cronet 158
+are recognized, but have not been tried live. iOS and Linux have not been
+tried.

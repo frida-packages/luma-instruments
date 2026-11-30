@@ -133,6 +133,7 @@ python3 test/tls-plaintext/recognize.py \
 | `webview-157.0.8103.50-android` | `lib/arm64-v8a/libwebviewchromium.so` in Android System WebView's `base.apk` |
 | `cronet-143.0.7445.0-android` | `jni/arm64-v8a/libcronet.143.0.7445.0.so` in `org.chromium.net:cronet-embedded:143.7445.0` on Google's Maven |
 | `play-services-cronet-158.0.8127.22-android` | `lib/arm64-v8a/libcronet.158.0.8127.22.so` in Play services' `split_CronetDynamite_installtime.apk` |
+| `httpengine-153.0.8010.23-android` | `/apex/com.android.tethering/lib64/libhttpengine.so`, Android's HttpEngine |
 
 These engines span Dart 3.1 (2023) to 3.14 (2026). Android's is built for
 size: everything `SSL_read` needs is inlined into it, error reports pass
@@ -184,12 +185,12 @@ says: `urlconnection` fetches the `url` extra and posts 5000 known bytes to
 `/digest` through `HttpsURLConnection`, and `okhttp` does the same through
 OkHttp, both over Conscrypt and accepting any certificate; `webview` shows the
 URL in a WebView, after `delay` milliseconds, and reloads it; `cronet` fetches
-it with Cronet, over QUIC too with `--ez quic true`. Cronet checks the
-server's certificate, so give it a public URL. The app shows over the
-keyguard and keeps the screen on, since Android stops an app in the
-background from using the network. `build-android-target.sh` builds it with
-the Android SDK's build tools 35 and platform 35, without Gradle, fetching
-OkHttp and Cronet from Maven:
+it with Cronet, over QUIC too with `--ez quic true`; `httpengine` does the
+same through Android's HttpEngine. Both check the server's certificate, so
+give it a public URL. The app shows over the keyguard and keeps the screen on,
+since Android stops an app in the background from using the network.
+`build-android-target.sh` builds it with the Android SDK's build tools 35 and
+platform 35, without Gradle, fetching OkHttp and Cronet from Maven:
 
 ```sh
 export ANDROID_HOME=…
