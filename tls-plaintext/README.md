@@ -87,9 +87,14 @@ of and where the first frame starts, and Luma follows the frames from there:
 
 - **HTTP/2**, on a connection whose ALPN is `h2`: `Http2Frame` from
   `http2.pat`, after the 24-byte connection preface in the client's first
-  chunk, and from the start of the server's first chunk. Each frame shows
-  its header and its payload by type; a header block stays as bytes, since
-  decompressing it takes the connection's HPACK state.
+  chunk, and otherwise from the first chunk in which a chain of frame headers
+  that HTTP/2 allows (a known type, flags and length that type takes, the
+  stream it must or must not be on, the reserved bit clear) runs exactly to
+  the chunk's end, or through at least two frames. That finds where frames
+  start in a connection opened before the instrument started too, from a
+  chunk that holds whole frames rather than from the middle of one. Each
+  frame shows its header and its payload by type; a header block stays as
+  bytes, since decompressing it takes the connection's HPACK state.
 - **WebSocket**, on an HTTP/1 connection once a `101 Switching Protocols`
   response carries `Upgrade: websocket`: `WebSocketFrame` from
   `websocket.pat`, from the end of the response's header block, and from the
@@ -129,8 +134,7 @@ where it starts; when they hold the start of a frame, Luma loses the framing
 in that direction for the rest of the connection. Turning **Capture payloads**
 off, or a connection no longer matching **Only capture hosts matching**, ends
 its stream, so that no chunk goes missing unnoticed. Chunks captured after
-that, like those of a connection whose first chunks were not captured, are
-not followed as frames, since where the frames start is not known.
+that are not followed as frames, since where the frames start is not known.
 
 The stream closes when the TLS library frees the session, or when
 Network.framework frees the connection, or with `NWConnectionGroup` the last
@@ -157,9 +161,8 @@ Changing a setting takes effect at once, without hooking anything again.
   connection shows up in the table, but its byte counts stay at zero and no
   payloads are captured.
 - **What Network.framework carried before the instrument started.** A
-  connection found already open is followed from its next chunk, so HTTP/2
-  frames are followed from wherever that chunk starts, and a QUIC stream
-  whose first bytes went by unseen, such as HTTP/3's control and QPACK
+  connection found already open is followed from its next chunk, and a QUIC
+  stream whose first bytes went by unseen, such as HTTP/3's control and QPACK
   streams, cannot be told from another by its type.
 - **`nw_connection_send_reply`**, and a connection group's messages that
   Network.framework does not carry on a connection of the group's, as with
@@ -188,7 +191,8 @@ Changing a setting takes effect at once, without hooking anything again.
 It has been tried on macOS 27 with URLSession (HTTP/1.1, HTTP/2, HTTP/3 and
 WebSocket), with `NWConnection` over TLS and TCP, `NWConnectionGroup` over
 QUIC with streams and with messages, `NetworkConnection`, and the C calls
-above, also on connections opened before it started,
+above, also on connections opened before it started, attached in the middle
+of an HTTP/2 download,
 with Homebrew's Python and OpenSSL, and with Flutter apps on Apple silicon, in
 release and debug builds. Flutter engines from 2023 to 2026, for macOS on
 arm64 and x86-64 and for Android on arm64 and x86-64, are recognized, but only

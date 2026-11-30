@@ -42,7 +42,9 @@ original bytes.
 
 `http3-server.py` answers every request over HTTP/1.1, HTTP/2 and HTTP/3 on
 127.0.0.1, using the certificate in its folder, and needs Hypercorn with its
-HTTP/3 support (`pip install 'hypercorn[h3]'`). `fetch.swift` accepts a
+HTTP/3 support (`pip install 'hypercorn[h3]'`). `/slow/SECONDS` streams a
+body in 40 KiB pieces, ten a second, so that a download is still going when
+the harness attaches. `fetch.swift` accepts a
 self-signed certificate for `localhost` only, and moves to HTTP/3 with
 `--h3`. `nw-connection.swift` exchanges two HTTP/1.1 requests over an `NWConnection`
 with TLS (accepting any certificate) or plain TCP, or three HTTP/3 requests
@@ -74,6 +76,14 @@ unhooked, and every `nw_connection_*` prologue restored. Without `--h3`, or
 against `loopback-server.py`, which offers only HTTP/1.1, the same holds for
 `h2` and `http/1.1`. `nw-connection` takes `tls 47443`, `rare-calls 47443`,
 `tcp PORT` against any HTTP/1 server, `quic 47444` and `quic-messages 47444`.
+
+To see HTTP/2 framing found in a download already under way, attach to
+`fetch https://localhost:47444/slow/8` after a few seconds, and to
+`h2-fetch.py 47444 /slow/8`, which reads it over Python's OpenSSL in
+whatever pieces `SSL_read` returns, and which needs the `h2` package. The
+first chunk that is framed should start on a frame header: a chunk of 9
+bytes and one of 16384 are skipped, and framing starts on one that holds
+whole frames.
 
 ## Static BoringSSL
 

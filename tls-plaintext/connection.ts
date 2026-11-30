@@ -85,7 +85,8 @@ export class Connection {
 
     #switchFrom(data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {
         if (this.details.alpn === "h2") {
-            return { framing: http2Framing(data, length) };
+            const framing = http2Framing(data, length);
+            return (framing !== null) ? { framing } : undefined;
         }
         if (this.#library.webSocketPayloads === "unframed") {
             return undefined;
