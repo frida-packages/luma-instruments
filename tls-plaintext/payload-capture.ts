@@ -8,12 +8,15 @@ export interface Chunk {
     data: NativePointer;
     length: number;
     channel: number | undefined;
+    start: CustomInstrumentStreamLaneStart | undefined;
 }
 
 export class PayloadCapture {
     readonly #ctx: CustomInstrumentContext;
     readonly #view: TrafficView;
     readonly #streams = new Map<Connection, CustomInstrumentStream>();
+    readonly #streamLanes = new Map<Connection, Set<string>>();
+    readonly #seenLanes = new Map<Connection, Set<string>>();
     #enabled = true;
     #hostPattern: RegExp | null = null;
     #chunkLimit = 0;
@@ -33,29 +36,41 @@ export class PayloadCapture {
     take(
         connection: Connection,
         direction: Direction,
-        { data, length, channel }: Chunk,
+        { data, length, channel, start }: Chunk,
         startLine: Http1StartLine | null,
         streamSwitch: StreamSwitch | undefined,
     ): void {
+        const lane = `${direction} ${channel ?? ""}`;
+        const laneSeenBefore = this.#markSeen(connection, lane);
         if (!this.#enabled || !this.#covers(connection)) {
             this.end(connection);
             return;
         }
         const bytes = data.readByteArray(Math.min(length, this.#chunkLimit))!;
         const stream = this.#streams.get(connection) ?? this.#open(connection);
+        const lanes = this.#streamLanes.get(connection)!;
+        const joined = start === "missed" || (!lanes.has(lane) && laneSeenBefore);
+        lanes.add(lane);
         stream[direction](bytes, {
             details: startLineDetails(startLine),
             length,
             framing: streamSwitch?.framing,
             protocol: streamSwitch?.protocol,
             channel,
+            start: joined ? "missed" : undefined,
         });
         this.#view.showPayload(connection, direction, bytes);
+    }
+
+    release(connection: Connection): void {
+        this.end(connection);
+        this.#seenLanes.delete(connection);
     }
 
     end(connection: Connection): void {
         this.#streams.get(connection)?.close();
         this.#streams.delete(connection);
+        this.#streamLanes.delete(connection);
     }
 
     dispose(): void {
@@ -63,6 +78,19 @@ export class PayloadCapture {
             stream.close();
         }
         this.#streams.clear();
+        this.#streamLanes.clear();
+        this.#seenLanes.clear();
+    }
+
+    #markSeen(connection: Connection, lane: string): boolean {
+        let seen = this.#seenLanes.get(connection);
+        if (seen === undefined) {
+            seen = new Set();
+            this.#seenLanes.set(connection, seen);
+        }
+        const before = seen.has(lane);
+        seen.add(lane);
+        return before;
     }
 
     #covers(connection: Connection): boolean {
@@ -79,6 +107,7 @@ export class PayloadCapture {
             remote,
         });
         this.#streams.set(connection, stream);
+        this.#streamLanes.set(connection, new Set());
         return stream;
     }
 }

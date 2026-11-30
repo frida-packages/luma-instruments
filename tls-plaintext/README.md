@@ -165,6 +165,20 @@ off, or a connection no longer matching **Only capture hosts matching**, ends
 its stream, so that no chunk goes missing unnoticed. Chunks captured after
 that are not followed as frames, since where the frames start is not known.
 
+The first chunk of a direction, or of a QUIC stream, that the instrument
+joins after bytes went by on it carries `start: "missed"`, so that Luma knows
+the bytes before it are missing: on a connection the instrument found already
+open, on a QUIC stream that was open before it started, and on one whose
+chunks went uncaptured while capture was off or the host did not match. A
+QUIC stream counts as open before when the instrument did not see its
+connection's handshake, and the first data it sees of the stream lies past
+offset 0 while no stream of its kind (client or server, bidirectional or
+unidirectional) with a lower id has started since; a stream that started
+since waits for its data from offset 0, however its frames arrive.
+A connection counts as found open when the instrument hooks the library's
+`SSL_new` and saw neither that nor the handshake for the session. Where it
+cannot hook `SSL_new`, as in Flutter's Android engine, no chunk is marked.
+
 The stream closes when the TLS library frees the session, or when
 Network.framework frees the connection, or with `NWConnectionGroup` the last
 of a QUIC connection's streams. A static BoringSSL's `SSL_free` is not

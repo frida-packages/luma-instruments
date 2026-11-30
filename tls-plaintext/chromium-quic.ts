@@ -1,3 +1,4 @@
+import type { ConnectionOpening } from "./connection.js";
 import { findStrings, FunctionTables, placeUnlessUnrecognized, UnrecognizedCode, type Placement } from "./code-recognition.js";
 import type { ExecutableImage, FunctionExtent, FunctionTable } from "./executable-image.js";
 import type { MachineCode } from "./machine-code.js";
@@ -83,8 +84,12 @@ export class ChromiumQuicStreams {
         return {
             onEnter(args) {
                 streams.#framers.set(this.threadId, args[0]);
-                if ((args[3].toInt32() & 0xff) === initialEncryptionLevel) {
+                const level = args[3].toInt32() & 0xff;
+                if (level === initialEncryptionLevel) {
                     streams.#restartIfCarried(args[0]);
+                }
+                if (level !== forwardSecureEncryptionLevel) {
+                    streams.#seeOpening(args[0]);
                 }
             },
             onLeave() {
@@ -136,15 +141,22 @@ export class ChromiumQuicStreams {
         }
     }
 
+    #seeOpening(framer: NativePointer): void {
+        const key = framer.toString();
+        if (!this.#orders.has(key)) {
+            this.#orders.set(key, new StreamOrder("seen"));
+        }
+    }
+
     #take(framer: NativePointer, direction: Direction, frame: StreamFrame, data: NativePointer): void {
         const key = framer.toString();
         let order = this.#orders.get(key);
         if (order === undefined) {
-            order = new StreamOrder();
+            order = new StreamOrder("missed");
             this.#orders.set(key, order);
         }
         for (const piece of order.accept(direction, frame, data)) {
-            this.#observer.onData(framer, this.#library, direction, piece.data, piece.length, frame.streamId);
+            this.#observer.onData(framer, this.#library, direction, piece.data, piece.length, frame.streamId, piece.start);
         }
     }
 }
@@ -160,6 +172,7 @@ const quicSessionDetails: SessionDetails = {
 };
 
 const initialEncryptionLevel = 0;
+const forwardSecureEncryptionLevel = 3;
 
 const streamFrameLayout = { length: 2, streamId: 4, data: 8, offset: 16 };
 
@@ -205,15 +218,26 @@ function writtenEnd(writer: NativePointer, before: UInt64[]): NativePointer | nu
 interface Piece {
     data: NativePointer;
     length: number;
+    start?: CustomInstrumentStreamLaneStart;
 }
 
 class StreamOrder {
+    readonly #opening: ConnectionOpening;
     readonly #next = new Map<string, number>();
     readonly #held = new Map<string, Map<number, ArrayBuffer>>();
+    readonly #streamsOpenedBefore = new Set<number>();
+    readonly #streamsOpenedSince = new Set<number>();
+    readonly #firstStreamsOpenedSince = new Map<number, number>();
+
+    constructor(opening: ConnectionOpening) {
+        this.#opening = opening;
+    }
 
     accept(direction: Direction, frame: StreamFrame, data: NativePointer): Piece[] {
         const key = streamKey(direction, frame.streamId);
-        const next = this.#next.get(key) ?? frame.offset;
+        const known = this.#next.get(key);
+        const openedBefore = this.#wasOpenedBefore(frame);
+        const next = known ?? (openedBefore ? frame.offset : 0);
         const end = frame.offset + frame.length;
         if (end <= next) {
             return [];
@@ -224,7 +248,27 @@ class StreamOrder {
         }
         const skipped = next - frame.offset;
         this.#next.set(key, end);
-        return [{ data: data.add(skipped), length: frame.length - skipped }, ...this.#release(key)];
+        const start = (known === undefined && openedBefore && frame.offset !== 0) ? "missed" : undefined;
+        return [{ data: data.add(skipped), length: frame.length - skipped, start }, ...this.#release(key)];
+    }
+
+    #wasOpenedBefore({ streamId, offset }: StreamFrame): boolean {
+        if (this.#opening === "seen" || this.#streamsOpenedSince.has(streamId)) {
+            return false;
+        }
+        if (this.#streamsOpenedBefore.has(streamId)) {
+            return true;
+        }
+        const type = streamId & streamTypeMask;
+        const firstSince = this.#firstStreamsOpenedSince.get(type);
+        const openedBefore = offset !== 0 && (firstSince === undefined || streamId < firstSince);
+        if (openedBefore) {
+            this.#streamsOpenedBefore.add(streamId);
+        } else {
+            this.#streamsOpenedSince.add(streamId);
+            this.#firstStreamsOpenedSince.set(type, Math.min(firstSince ?? streamId, streamId));
+        }
+        return openedBefore;
     }
 
     #hold(key: string, offset: number, bytes: ArrayBuffer): void {
@@ -262,3 +306,5 @@ class StreamOrder {
 function streamKey(direction: Direction, streamId: number): string {
     return `${direction} ${streamId}`;
 }
+
+const streamTypeMask = 0x3;

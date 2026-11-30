@@ -2,6 +2,8 @@ import type { Http1StartLine } from "./http1-start-line.js";
 import { http2Framing, startsWithHttp2Preface, webSocketFraming, webSocketFramesStart, type StreamSwitch } from "./stream-framing.js";
 import type { Direction, SessionDetails, TlsLibrary } from "./tls-libraries.js";
 
+export type ConnectionOpening = "seen" | "missed" | "unknown";
+
 export class Connection {
     readonly id: string;
     details: SessionDetails;
@@ -14,14 +16,16 @@ export class Connection {
     readonly #session: NativePointer;
     readonly #library: TlsLibrary;
     readonly #framedDirections = new Set<Direction>();
+    readonly #lanesJoinedMidway: Set<Direction>;
     #isWebSocket = false;
     #sentHttp2Preface = false;
 
-    constructor(id: string, session: NativePointer, library: TlsLibrary, details: SessionDetails) {
+    constructor(id: string, session: NativePointer, library: TlsLibrary, details: SessionDetails, opening: ConnectionOpening) {
         this.id = id;
         this.details = details;
         this.#session = session;
         this.#library = library;
+        this.#lanesJoinedMidway = new Set((opening === "missed") ? ["sent", "received"] : []);
     }
 
     get libraryName(): string {
@@ -54,6 +58,10 @@ export class Connection {
             default:
                 return undefined;
         }
+    }
+
+    laneStart(direction: Direction): CustomInstrumentStreamLaneStart | undefined {
+        return this.#lanesJoinedMidway.delete(direction) ? "missed" : undefined;
     }
 
     record(direction: Direction, data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {

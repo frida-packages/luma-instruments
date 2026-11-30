@@ -8,8 +8,18 @@ import { locateStaticBoringSsl, type BoringSslEntryPoints } from "./static-borin
 export type Direction = "sent" | "received";
 
 export interface TlsTrafficObserver {
+    onSessionsTracked(library: TlsLibrary): void;
+    onCreate(session: NativePointer): void;
     onHandshake(session: NativePointer, library: TlsLibrary): void;
-    onData(session: NativePointer, library: TlsLibrary, direction: Direction, data: NativePointer, length: number, channel?: number): void;
+    onData(
+        session: NativePointer,
+        library: TlsLibrary,
+        direction: Direction,
+        data: NativePointer,
+        length: number,
+        channel?: number,
+        start?: CustomInstrumentStreamLaneStart,
+    ): void;
     onFree(session: NativePointer): void;
     onLibrary(report: LibraryReport): void;
 }
@@ -124,6 +134,7 @@ class TlsInterceptor {
         this.#attachTransfer(hooked, write, library, "sent", returnedLength);
         this.#attachTransfer(hooked, module.findExportByName("SSL_write_ex"), library, "sent", storedLength);
         this.#attachHandshake(hooked, module.findExportByName("SSL_do_handshake"), library);
+        this.#attachSessionCreation(hooked, module.findExportByName("SSL_new"), library, () => {});
         this.#attachFree(hooked, module.findExportByName("SSL_free"));
         this.#hookedModules.set(module.path, hooked);
         this.#observer.onLibrary({ module: module.name, backend: exportedBackend, status: "Hooked" });
@@ -162,7 +173,7 @@ class TlsInterceptor {
         this.#attachTransfer(hooked, entryPoints.read, library, "received", returnedLength);
         this.#attachTransfer(hooked, entryPoints.write, library, "sent", returnedLength);
         this.#attachHandshake(hooked, entryPoints.doHandshake, library);
-        this.#attachSessionCreation(hooked, entryPoints.newSession, serverNames);
+        this.#attachSessionCreation(hooked, entryPoints.newSession, library, session => serverNames.delete(session.toString()));
         this.#attachServerNaming(hooked, entryPoints.setHostName, serverNames);
     }
 
@@ -220,6 +231,25 @@ class TlsInterceptor {
         });
     }
 
+    #attachSessionCreation(
+        hooked: HookedModule,
+        target: NativePointer | null,
+        library: TlsLibrary,
+        forgetSession: (session: NativePointer) => void,
+    ): void {
+        if (target === null) {
+            return;
+        }
+        const observer = this.#observer;
+        this.#attach(hooked, target, {
+            onLeave(retval) {
+                forgetSession(retval);
+                observer.onCreate(retval);
+            },
+        });
+        observer.onSessionsTracked(library);
+    }
+
     #attachFree(hooked: HookedModule, target: NativePointer | null): void {
         const observer = this.#observer;
         const conscryptSockets = this.#conscryptSockets;
@@ -227,16 +257,6 @@ class TlsInterceptor {
             onEnter(args) {
                 observer.onFree(args[0]);
                 conscryptSockets?.forget(args[0]);
-            },
-        });
-    }
-
-    #attachSessionCreation(hooked: HookedModule, target: NativePointer | null, serverNames: Map<string, string>): void {
-        const observer = this.#observer;
-        this.#attach(hooked, target, {
-            onLeave(retval) {
-                serverNames.delete(retval.toString());
-                observer.onFree(retval);
             },
         });
     }

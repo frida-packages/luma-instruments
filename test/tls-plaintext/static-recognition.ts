@@ -1,3 +1,5 @@
+/// <reference path="./instrument-typings.d.ts" />
+
 import { locateChromiumQuic } from "../../tls-plaintext/chromium-quic.js";
 import { FunctionTables } from "../../tls-plaintext/code-recognition.js";
 import { readExecutableImage } from "../../tls-plaintext/executable-image.js";
