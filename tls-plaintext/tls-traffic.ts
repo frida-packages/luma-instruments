@@ -19,11 +19,11 @@ export class TlsTraffic implements TlsTrafficObserver {
         this.#view.showConnection(this.#connectionFor(session, library));
     }
 
-    onData(session: NativePointer, library: TlsLibrary, direction: Direction, data: NativePointer, length: number): void {
+    onData(session: NativePointer, library: TlsLibrary, direction: Direction, data: NativePointer, length: number, channel?: number): void {
         const connection = this.#connectionFor(session, library);
         const startLine = readHttp1StartLine(direction, data, length);
         const streamSwitch = connection.record(direction, data, length, startLine);
-        this.#capture.take(connection, direction, data, length, startLine, streamSwitch);
+        this.#capture.take(connection, direction, { data, length, channel }, startLine, streamSwitch);
         this.#view.count(connection, direction, length);
     }
 

@@ -1,17 +1,19 @@
 import { readExecutableImage } from "./executable-image.js";
+import { NetworkFrameworkTap } from "./network-framework.js";
 import { locateStaticBoringSsl, type BoringSslEntryPoints } from "./static-boringssl.js";
 
 export type Direction = "sent" | "received";
 
 export interface TlsTrafficObserver {
     onHandshake(session: NativePointer, library: TlsLibrary): void;
-    onData(session: NativePointer, library: TlsLibrary, direction: Direction, data: NativePointer, length: number): void;
+    onData(session: NativePointer, library: TlsLibrary, direction: Direction, data: NativePointer, length: number, channel?: number): void;
     onFree(session: NativePointer): void;
     onLibrary(report: LibraryReport): void;
 }
 
 export interface TlsLibrary {
     name: string;
+    webSocketPayloads: "framed" | "unframed";
     describe(session: NativePointer): SessionDetails;
 }
 
@@ -66,12 +68,21 @@ class TlsInterceptor {
     readonly #hookedModules = new Map<string, HookedModule>();
     readonly #claimedFunctions = new Set<string>();
     readonly #threadsInTransfer = new Set<ThreadId>();
+    #networkFramework: NetworkFrameworkTap | null = null;
 
     constructor(observer: TlsTrafficObserver) {
         this.#observer = observer;
     }
 
     hook(module: Module): void {
+        if (isNetworkFramework(module)) {
+            this.#networkFramework = new NetworkFrameworkTap(module, this.#observer);
+            return;
+        }
+        if (module.path === networkFrameworkTlsPath) {
+            this.#observer.onLibrary({ module: module.name, backend: exportedBackend, status: networkFrameworkTlsStatus });
+            return;
+        }
         const read = module.findExportByName("SSL_read");
         const write = module.findExportByName("SSL_write");
         if (read !== null && write !== null) {
@@ -95,6 +106,7 @@ class TlsInterceptor {
             this.#release(hooked);
         }
         this.#hookedModules.clear();
+        this.#networkFramework?.dispose();
     }
 
     #hookExports(module: Module, read: NativePointer, write: NativePointer): void {
@@ -107,7 +119,7 @@ class TlsInterceptor {
         this.#attachHandshake(hooked, module.findExportByName("SSL_do_handshake"), library);
         this.#attachFree(hooked, module.findExportByName("SSL_free"));
         this.#hookedModules.set(module.path, hooked);
-        this.#observer.onLibrary({ module: module.name, backend: "Exported SSL_read and SSL_write", status: "Hooked" });
+        this.#observer.onLibrary({ module: module.name, backend: exportedBackend, status: "Hooked" });
     }
 
     #hookStaticBoringSsl(module: Module): void {
@@ -239,7 +251,15 @@ class TlsInterceptor {
     }
 }
 
+const networkFrameworkFolder = "/System/Library/Frameworks/Network.framework/";
+const networkFrameworkTlsPath = "/usr/lib/libboringssl.dylib";
+const exportedBackend = "Exported SSL_read and SSL_write";
+const networkFrameworkTlsStatus = "Not hooked: Network.framework's own, captured there";
 const systemModulePrefixes = (Process.platform === "darwin") ? ["/System/", "/usr/lib/"] : ["/system/", "/apex/", "/vendor/"];
+
+function isNetworkFramework(module: Module): boolean {
+    return module.name === "Network" && module.path.startsWith(networkFrameworkFolder);
+}
 
 function mayCarryStaticBoringSsl(module: Module): boolean {
     return !systemModulePrefixes.some(prefix => module.path.startsWith(prefix));
@@ -257,6 +277,7 @@ function openTlsLibrary(module: Module): TlsLibrary {
 
     return {
         name: module.name,
+        webSocketPayloads: "framed",
         describe(session) {
             const cipher = currentCipher?.(session);
             const negotiated = cipher !== undefined && !cipher.isNull();
@@ -300,7 +321,7 @@ const versionNames = new Map([
     [0x0001, "QUIC"],
 ]);
 
-function versionName(version: number | undefined): string | null {
+export function versionName(version: number | undefined): string | null {
     if (version === undefined) {
         return null;
     }
@@ -333,6 +354,7 @@ function placedStatus(entryPoints: BoringSslEntryPoints): string {
 function staticBoringSslLibrary(module: Module, serverNames: Map<string, string>): TlsLibrary {
     return {
         name: module.name,
+        webSocketPayloads: "framed",
         describe(session) {
             return {
                 serverName: serverNames.get(session.toString()) ?? null,

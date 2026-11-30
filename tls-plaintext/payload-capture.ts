@@ -4,6 +4,12 @@ import type { StreamSwitch } from "./stream-framing.js";
 import type { Direction } from "./tls-libraries.js";
 import type { TrafficView } from "./traffic-view.js";
 
+export interface Chunk {
+    data: NativePointer;
+    length: number;
+    channel: number | undefined;
+}
+
 export class PayloadCapture {
     readonly #ctx: CustomInstrumentContext;
     readonly #view: TrafficView;
@@ -27,8 +33,7 @@ export class PayloadCapture {
     take(
         connection: Connection,
         direction: Direction,
-        data: NativePointer,
-        length: number,
+        { data, length, channel }: Chunk,
         startLine: Http1StartLine | null,
         streamSwitch: StreamSwitch | undefined,
     ): void {
@@ -43,6 +48,7 @@ export class PayloadCapture {
             length,
             framing: streamSwitch?.framing,
             protocol: streamSwitch?.protocol,
+            channel,
         });
         this.#view.showPayload(connection, direction, bytes);
     }

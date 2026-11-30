@@ -11,6 +11,15 @@ final class ProtocolReporter: NSObject, URLSessionTaskDelegate {
         let protocols = metrics.transactionMetrics.map { $0.networkProtocolName ?? "?" }
         print("protocol \(protocols.joined(separator: ", "))")
     }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.host == "localhost", let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
 }
 
 let configuration = URLSessionConfiguration.ephemeral

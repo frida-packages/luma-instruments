@@ -101,7 +101,7 @@
       ]
     },
     "store": {
-      "summary": "See a process's TLS traffic in plaintext: every OpenSSL and BoringSSL connection, also BoringSSL linked statically as in Flutter, with its host, protocol, ALPN and cipher, and the bytes it carries.",
+      "summary": "See a process's TLS traffic in plaintext: OpenSSL, BoringSSL, also linked statically as in Flutter, and Network.framework, HTTP/3 included, with each connection's host, protocol, ALPN and cipher.",
       "category": "networking",
       "access": { "kind": "free" }
     }

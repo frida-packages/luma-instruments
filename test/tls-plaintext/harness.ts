@@ -42,7 +42,19 @@ const actionRespond: CustomInstrumentActionResponder = {
     show: child => console.log(`respond.show ${child?.id ?? "page"}`),
 };
 
-const hookableExports = ["SSL_read", "SSL_read_ex", "SSL_write", "SSL_write_ex", "SSL_do_handshake", "SSL_free"];
+const hookableExports = [
+    "SSL_read",
+    "SSL_read_ex",
+    "SSL_write",
+    "SSL_write_ex",
+    "SSL_do_handshake",
+    "SSL_free",
+    "nw_connection_send",
+    "nw_connection_receive",
+    "nw_connection_receive_with_context",
+    "nw_connection_receive_message",
+    "nw_connection_receive_message_with_context",
+];
 const hookableFunctions = findHookableFunctions();
 const pristinePrologues = snapshotPrologues();
 const handle = await instrument.create(ctx, { settings: defaultSettings }, {});

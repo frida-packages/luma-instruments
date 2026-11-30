@@ -48,6 +48,8 @@ export class Connection {
                 return "h2";
             case "http/1.1":
                 return "http/1.1";
+            case "h3":
+                return "h3";
             default:
                 return undefined;
         }
@@ -84,6 +86,9 @@ export class Connection {
     #switchFrom(data: NativePointer, length: number, startLine: Http1StartLine | null): StreamSwitch | undefined {
         if (this.details.alpn === "h2") {
             return { framing: http2Framing(data, length) };
+        }
+        if (this.#library.webSocketPayloads === "unframed") {
+            return undefined;
         }
         if (this.#isWebSocket) {
             return { framing: webSocketFraming(0), protocol: "websocket" };

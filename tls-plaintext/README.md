@@ -6,8 +6,6 @@ hooks `SSL_read` and `SSL_write` (and `SSL_read_ex` and `SSL_write_ex` where
 they exist) in every loaded module that exports them, the API that OpenSSL,
 BoringSSL and LibreSSL share:
 
-- Apple's `libboringssl.dylib`, which URLSession and Network.framework use
-  for TLS over TCP on macOS and iOS
 - `libssl` on Linux and Android
 - any copy bundled with an application, as long as it exports those calls
 - BoringSSL linked statically into an application with its symbols stripped,
@@ -24,6 +22,22 @@ functions that look like `SSL_read`, it hooks nothing in that module and says
 why. It looks only in modules that come with the application, not in the
 operating system's own, and it takes about 25 ms for a Flutter engine.
 
+On macOS and iOS, URLSession and `NWConnection` go through Network.framework,
+whose TLS is Apple's `libboringssl.dylib` over TCP and its own QUIC stack for
+HTTP/3, which protects its packets without calling `SSL_write`. So there the
+instrument takes the plaintext where the application hands it to
+Network.framework and gets it back: `nw_connection_send`, and the completion
+of every `nw_connection_receive` call. That covers HTTP/1.1, HTTP/2 and
+HTTP/3 from URLSession, and TLS, QUIC and plain TCP or UDP from
+`NWConnection`, `NWConnectionGroup` and `NetworkConnection`, and it leaves
+`libboringssl.dylib` alone, so that nothing is captured twice.
+
+Connections that were already open when the instrument starts are captured
+too, from their next chunk on. It finds them by looking through memory for
+Network.framework's connection objects, and for the reads they are waiting
+on. A connection being freed meanwhile waits for the search, which takes a
+few tens of milliseconds.
+
 Libraries loaded after the instrument starts are hooked as they load, such as
 Python's `libssl` when a script first imports `ssl`.
 
@@ -32,8 +46,9 @@ Python's `libssl` when a script first imports `ssl`.
 - **Sent** and **Received**: plaintext bytes across all connections. **Clear**
   on either starts its count again from zero.
 - **Libraries**: each module with a TLS library in it, how it was found
-  (exported calls, or a static BoringSSL), and what was hooked in it, or why
-  nothing was.
+  (exported calls, a static BoringSSL, or Network.framework), and what was
+  hooked in it, or why nothing was. Network.framework's row also says how
+  many connections and reads it found already open.
 - **Connections**: one row per TLS session, with the server name the client
   asked for (SNI), the peer address, the module whose TLS library carries it,
   the protocol version and the
@@ -57,8 +72,9 @@ session number. The stream opens with the connection's first captured chunk,
 by when the handshake is done, and carries what is known of the session: the
 `peer` when the name is a server name, the `protocol`, the `alpn` and the
 `cipher`, and gives Luma its local and remote addresses where the library
-says which socket it uses. A chunk is sent or received, and Luma shows it as text or a hex dump,
-which it can decode with a pattern. Where the instrument recognizes the
+says which socket it uses, or Network.framework which addresses it
+connected. A chunk is sent or received, and Luma shows it as text or a hex
+dump, which it can decode with a pattern. Where the instrument recognizes the
 framing, it tells Luma which frame type the chunks in each direction are made
 of and where the first frame starts, and Luma follows the frames from there:
 
@@ -80,11 +96,25 @@ continue it. A write that begins with an HTTP/1 request line carries its
 `status`.
 
 The stream also says which protocol it carries, so that Luma's conversation
-view can turn the chunks into requests, responses and messages: `h2` or
-`http/1.1` when that is the connection's ALPN, from the stream's first chunk,
-and `websocket` from where the WebSocket frames start in each direction after
-an upgrade. Without an ALPN, Luma recognizes HTTP/1 and HTTP/2 by their first
-bytes.
+view can turn the chunks into requests, responses and messages: `h2`,
+`http/1.1` or `h3` when that is the connection's ALPN, from the stream's first
+chunk, and `websocket` from where the WebSocket frames start in each direction
+after an upgrade. Without an ALPN, Luma recognizes HTTP/1 and HTTP/2 by their
+first bytes.
+
+A QUIC connection is one stream, and each chunk says which QUIC stream it
+belongs to as its `channel`, so that Luma can follow HTTP/3's request, control
+and QPACK streams apart. Network.framework says which QUIC stream a chunk is
+on; when it has yet to open the stream for a chunk being sent, the chunk waits
+until Network.framework is done with it, along with what is sent after it in
+the same context. URLSession sends on its QPACK encoder and decoder streams
+through a context that never learns its stream's number, so for those the
+instrument reads the number from the QUIC stack's own state for the stream,
+which it reaches as the stack handles the send. Where in that state the number
+lives it learns from two streams whose numbers it already knows, before which
+such chunks go without a channel. Network.framework hands URLSession a
+WebSocket's messages rather than its frames, so there the chunks after an
+upgrade are not followed as WebSocket frames.
 
 A chunk cut short by **Bytes kept per chunk** carries its full length. When
 the bytes cut away are only the rest of a frame, Luma picks up the next frame
@@ -95,10 +125,11 @@ its stream, so that no chunk goes missing unnoticed. Chunks captured after
 that, like those of a connection whose first chunks were not captured, are
 not followed as frames, since where the frames start is not known.
 
-The stream closes when the TLS library frees the session. A static
-BoringSSL's `SSL_free` is not recognized, so there a stream closes only when a
-new session takes the old one's place in memory, or when the instrument
-stops.
+The stream closes when the TLS library frees the session, or when
+Network.framework frees the connection, or with `NWConnectionGroup` the last
+of a QUIC connection's streams. A static BoringSSL's `SSL_free` is not
+recognized, so there a stream closes only when a new session takes the old
+one's place in memory, or when the instrument stops.
 
 ## Settings
 
@@ -114,13 +145,17 @@ Changing a setting takes effect at once, without hooking anything again.
 
 ## What it does not cover
 
-- **HTTP/3 and other QUIC traffic** where the QUIC stack protects its own
-  packets and borrows the TLS library only for the handshake, as Apple's
-  does. Such a connection shows up in the table, with `h3` as its protocol,
-  but its byte counts stay at zero and no payloads are captured. URLSession
-  moves to HTTP/3 when a server offers it, as `https://example.com/` does.
-- **The peer address with Apple's `libboringssl`.** Apple's build does not
-  export `SSL_get_fd`, so that column stays empty there.
+- **QUIC outside Network.framework**, where the QUIC stack protects its own
+  packets and borrows the TLS library only for the handshake. Such a
+  connection shows up in the table, but its byte counts stay at zero and no
+  payloads are captured.
+- **What Network.framework carried before the instrument started.** A
+  connection found already open is followed from its next chunk, so HTTP/2
+  frames are followed from wherever that chunk starts, and a QPACK stream
+  whose first bytes went by unseen cannot be told from another.
+- **Network.framework's less common calls**: `nw_connection_send_idempotent`,
+  `nw_connection_receive_multiple`, `nw_connection_batch`, and
+  `NWConnectionGroup`'s messages sent without a connection of their own.
 - **The peer, protocol and cipher with a static BoringSSL.** The functions
   that answer them are not exported, and Dart hands BoringSSL memory buffers
   rather than a socket, so a connection there shows its server name and
@@ -142,8 +177,10 @@ Changing a setting takes effect at once, without hooking anything again.
 - **OpenSSL's early data calls**, `SSL_write_early_data` and
   `SSL_read_early_data`.
 
-It has been tried on macOS with URLSession (HTTP/2 and HTTP/3), with
-Homebrew's Python and OpenSSL, and with Flutter apps on Apple silicon, in
+It has been tried on macOS 27 with URLSession (HTTP/1.1, HTTP/2, HTTP/3 and
+WebSocket), with `NWConnection` over TLS and TCP, `NWConnectionGroup` over
+QUIC and `NetworkConnection`, also on connections opened before it started,
+with Homebrew's Python and OpenSSL, and with Flutter apps on Apple silicon, in
 release and debug builds. Flutter engines from 2023 to 2026, for macOS on
 arm64 and x86-64 and for Android on arm64 and x86-64, are recognized, but only
 macOS on arm64 has been tried live. iOS, Linux and Android have not been

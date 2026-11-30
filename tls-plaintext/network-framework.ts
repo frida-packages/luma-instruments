@@ -1,0 +1,348 @@
+import { BlockRuntime } from "./block.js";
+import { NetworkObjects, type ExistingConnections } from "./existing-network-connections.js";
+import { NetworkConnections, type ConnectionTransport } from "./network-connection.js";
+import { QuicFlowStreams } from "./quic-flow-streams.js";
+import type { Direction, TlsLibrary, TlsTrafficObserver } from "./tls-libraries.js";
+
+interface Route {
+    session: NetworkSession;
+    channel: number | undefined;
+}
+
+interface NetworkSession {
+    key: NativePointer;
+    group: string | null;
+    members: Map<string, NativePointer>;
+}
+
+interface DeferredSend {
+    connection: NativePointer;
+    content: NativePointer;
+    context: NativePointer;
+    completion: NativePointer;
+    channel: number | undefined;
+    state: "in-flight" | "processed";
+}
+
+const receiveEntryPoints: [name: string, completionIndex: number][] = [
+    ["nw_connection_receive", 3],
+    ["nw_connection_receive_with_context", 4],
+    ["nw_connection_receive_message", 1],
+    ["nw_connection_receive_message_with_context", 2],
+];
+const sendCompletionIndex = 4;
+
+export class NetworkFrameworkTap {
+    readonly #observer: TlsTrafficObserver;
+    readonly #blocks = new BlockRuntime();
+    readonly #connections: NetworkConnections;
+    readonly #objects: NetworkObjects;
+    readonly #quicStreams: QuicFlowStreams;
+    readonly #library: TlsLibrary;
+    readonly #idempotentCompletion: NativePointer;
+    readonly #retainData: NativeFunction<void, [NativePointerValue]>;
+    readonly #releaseData: NativeFunction<void, [NativePointerValue]>;
+    readonly #mapData: NativeFunction<NativePointer, [NativePointerValue, NativePointerValue, NativePointerValue]>;
+    readonly #listeners: InvocationListener[] = [];
+    readonly #hookedCompletions = new Set<string>();
+    readonly #pendingReceives = new Map<string, NativePointer>();
+    readonly #pendingSends = new Map<string, DeferredSend>();
+    readonly #deferredSends = new Map<string, DeferredSend[]>();
+    readonly #transports = new Map<string, ConnectionTransport>();
+    readonly #sessions = new Map<string, NetworkSession>();
+    readonly #groups = new Map<string, NetworkSession>();
+    readonly #deallocating = new Set<string>();
+
+    constructor(network: Module, observer: TlsTrafficObserver) {
+        this.#observer = observer;
+        this.#connections = new NetworkConnections(network, this.#blocks);
+        this.#objects = new NetworkObjects(this.#blocks);
+        this.#quicStreams = new QuicFlowStreams(network, this.#blocks);
+        this.#library = {
+            name: network.name,
+            webSocketPayloads: "unframed",
+            describe: session => this.#connections.describe(this.#memberOf(session)),
+        };
+        this.#idempotentCompletion = network.getExportByName("_nw_connection_send_idempotent_content").readPointer();
+        this.#retainData = new NativeFunction(Module.getGlobalExportByName("dispatch_retain"), "void", ["pointer"]);
+        this.#releaseData = new NativeFunction(Module.getGlobalExportByName("dispatch_release"), "void", ["pointer"]);
+        this.#mapData = new NativeFunction(Module.getGlobalExportByName("dispatch_data_create_map"), "pointer",
+            ["pointer", "pointer", "pointer"]);
+
+        this.#watchEntryPoints(network);
+        this.#watchDeallocation();
+        const existing = this.#objects.findExisting(connection => this.#deallocating.has(connection.toString()));
+        this.#adopt(existing);
+        observer.onLibrary({ module: network.name, backend: "Network.framework connections", status: hookedStatus(existing) });
+    }
+
+    dispose(): void {
+        for (const listener of this.#listeners) {
+            listener.detach();
+        }
+        this.#quicStreams.dispose();
+        for (const queue of this.#deferredSends.values()) {
+            queue.forEach(send => this.#releaseDeferred(send));
+        }
+    }
+
+    #memberOf(session: NativePointer): NativePointer {
+        return this.#sessions.get(session.toString())!.members.values().next().value!;
+    }
+
+    #watchEntryPoints(network: Module): void {
+        const tap = this;
+        for (const [name, completionIndex] of receiveEntryPoints) {
+            this.#listeners.push(Interceptor.attach(network.getExportByName(name), {
+                onEnter(args) {
+                    this.completion = tap.#awaitReceive(args[0], args[completionIndex]);
+                    args[completionIndex] = this.completion;
+                },
+                onLeave() {
+                    tap.#blocks.release(this.completion);
+                },
+            }));
+        }
+        this.#listeners.push(Interceptor.attach(network.getExportByName("nw_connection_send"), {
+            onEnter(args) {
+                this.deferred = tap.#onSend(args);
+            },
+            onLeave() {
+                tap.#onSendReturned(this.deferred);
+            },
+        }));
+    }
+
+    #awaitReceive(connection: NativePointer, completion: NativePointer): NativePointer {
+        const block = this.#blocks.copy(completion);
+        this.#pendingReceives.set(block.toString(), connection);
+        this.#hookCompletion(block);
+        return block;
+    }
+
+    #onSend(args: InvocationArguments): DeferredSend | null {
+        const [connection, content, context, completion] = [args[0], args[1], args[2], args[sendCompletionIndex]];
+        if (content.isNull()) {
+            return null;
+        }
+        const lane = laneOf(connection, context);
+        const queue = this.#deferredSends.get(lane);
+        const route = (queue === undefined) ? this.#routeOf(connection, context) : null;
+        if (this.#transports.get(connection.toString())?.kind === "multiplexed") {
+            this.#quicStreams.beginSend(route?.channel);
+        }
+        if (route !== null) {
+            this.#report(route, "sent", content);
+            return null;
+        }
+        if (completion.equals(this.#idempotentCompletion)) {
+            this.#report(this.#connectionRoute(connection, undefined), "sent", content);
+            return null;
+        }
+        const block = this.#blocks.copy(completion);
+        args[sendCompletionIndex] = block;
+        const send: DeferredSend = {
+            connection,
+            content,
+            context: this.#connections.retain(context),
+            completion: block,
+            channel: undefined,
+            state: "in-flight",
+        };
+        this.#retainData(content);
+        if (queue === undefined) {
+            this.#deferredSends.set(lane, [send]);
+        } else {
+            queue.push(send);
+        }
+        this.#pendingSends.set(block.toString(), send);
+        this.#hookCompletion(block);
+        return send;
+    }
+
+    #onSendReturned(deferred: DeferredSend | null): void {
+        const foundStream = this.#quicStreams.endSend();
+        if (deferred !== null) {
+            deferred.channel = foundStream;
+            this.#blocks.release(deferred.completion);
+        }
+    }
+
+    #watchDeallocation(): void {
+        const tap = this;
+        this.#listeners.push(Interceptor.attach(this.#objects.connectionDealloc, {
+            onEnter(args) {
+                this.connection = args[0];
+                tap.#onDeallocating(this.connection);
+            },
+            onLeave() {
+                tap.#deallocating.delete(this.connection.toString());
+            },
+        }));
+    }
+
+    #onDeallocating(connection: NativePointer): void {
+        const key = connection.toString();
+        this.#deallocating.add(key);
+        const transport = this.#transports.get(key);
+        if (transport?.kind === "multiplexed") {
+            this.#connections.release(transport.quic);
+        }
+        this.#transports.delete(key);
+        for (const session of this.#sessions.values()) {
+            if (session.members.delete(key) && session.members.size === 0) {
+                this.#end(session);
+            }
+        }
+    }
+
+    #end(session: NetworkSession): void {
+        this.#sessions.delete(session.key.toString());
+        if (session.group !== null) {
+            this.#groups.delete(session.group);
+        }
+        this.#observer.onFree(session.key);
+    }
+
+    #adopt({ connections, pendingReads }: ExistingConnections): void {
+        for (const { completion, connection } of pendingReads) {
+            this.#pendingReceives.set(completion.toString(), connection);
+            this.#hookCompletion(completion);
+        }
+        connections.forEach(connection => this.#connections.release(connection));
+    }
+
+    #hookCompletion(block: NativePointer): void {
+        const invoke = this.#blocks.invokeOf(block);
+        const key = invoke.toString();
+        if (this.#hookedCompletions.has(key)) {
+            return;
+        }
+        this.#hookedCompletions.add(key);
+        const tap = this;
+        this.#listeners.push(Interceptor.attach(invoke, {
+            onEnter(args) {
+                tap.#onCompletion(args);
+            },
+        }));
+    }
+
+    #onCompletion(args: InvocationArguments): void {
+        const key = args[0].toString();
+        const receiving = this.#pendingReceives.get(key);
+        if (receiving !== undefined) {
+            this.#pendingReceives.delete(key);
+            this.#onReceived(receiving, args[1], args[2]);
+            return;
+        }
+        const send = this.#pendingSends.get(key);
+        if (send !== undefined) {
+            this.#pendingSends.delete(key);
+            send.state = "processed";
+            this.#flushDeferredSends(laneOf(send.connection, send.context));
+        }
+    }
+
+    #onReceived(connection: NativePointer, content: NativePointer, context: NativePointer): void {
+        if (content.isNull()) {
+            return;
+        }
+        const route = this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined);
+        this.#report(route, "received", content);
+    }
+
+    #flushDeferredSends(lane: string): void {
+        const queue = this.#deferredSends.get(lane)!;
+        while (queue.length !== 0 && queue[0].state === "processed") {
+            const send = queue.shift()!;
+            const route = this.#routeOf(send.connection, send.context) ?? this.#connectionRoute(send.connection, send.channel);
+            this.#report(route, "sent", send.content);
+            this.#releaseDeferred(send);
+        }
+        if (queue.length === 0) {
+            this.#deferredSends.delete(lane);
+        }
+    }
+
+    #routeOf(connection: NativePointer, context: NativePointer): Route | null {
+        const transport = this.#transportOf(connection);
+        switch (transport?.kind) {
+            case undefined:
+                return null;
+            case "unmultiplexed":
+                return { session: this.#join(connection), channel: undefined };
+            case "quic-stream":
+                return { session: this.#joinGroup(transport.group, connection), channel: transport.streamId };
+            case "multiplexed": {
+                const channel = this.#connections.quicStreamOf(context, transport.quic);
+                return (channel !== undefined) ? { session: this.#join(connection), channel } : null;
+            }
+        }
+    }
+
+    #transportOf(connection: NativePointer): ConnectionTransport | null {
+        const key = connection.toString();
+        const known = this.#transports.get(key);
+        if (known !== undefined) {
+            return known;
+        }
+        const transport = this.#connections.transportOf(connection);
+        if (transport !== null) {
+            this.#transports.set(key, transport);
+        }
+        return transport;
+    }
+
+    #report(route: Route, direction: Direction, content: NativePointer): void {
+        const mapping = Memory.alloc(2 * Process.pointerSize);
+        const mapped = this.#mapData(content, mapping, mapping.add(Process.pointerSize));
+        const length = mapping.add(Process.pointerSize).readU64().toNumber();
+        if (length !== 0) {
+            this.#observer.onData(route.session.key, this.#library, direction, mapping.readPointer(), length, route.channel);
+        }
+        this.#releaseData(mapped);
+    }
+
+    #connectionRoute(connection: NativePointer, channel: number | undefined): Route {
+        return { session: this.#join(connection), channel };
+    }
+
+    #join(connection: NativePointer): NetworkSession {
+        const session = this.#sessions.get(connection.toString()) ?? this.#open(connection, null);
+        session.members.set(connection.toString(), connection);
+        return session;
+    }
+
+    #joinGroup(group: string, connection: NativePointer): NetworkSession {
+        const session = this.#groups.get(group) ?? this.#open(Memory.alloc(Process.pointerSize), group);
+        session.members.set(connection.toString(), connection);
+        return session;
+    }
+
+    #open(key: NativePointer, group: string | null): NetworkSession {
+        const session: NetworkSession = { key, group, members: new Map() };
+        this.#sessions.set(key.toString(), session);
+        if (group !== null) {
+            this.#groups.set(group, session);
+        }
+        return session;
+    }
+
+    #releaseDeferred(send: DeferredSend): void {
+        this.#releaseData(send.content);
+        this.#connections.release(send.context);
+    }
+}
+
+function hookedStatus({ connections, pendingReads }: ExistingConnections): string {
+    return `Hooked nw_connection_send and nw_connection_receive; ${counted(connections.length, "connection")} already open, `
+        + `${counted(pendingReads.length, "read")} pending`;
+}
+
+function laneOf(connection: NativePointer, context: NativePointer): string {
+    return `${connection}/${context}`;
+}
+
+function counted(count: number, noun: string): string {
+    return `${count} ${noun}${(count === 1) ? "" : "s"}`;
+}
