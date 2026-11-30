@@ -1,9 +1,9 @@
 {
-  "name": "tls-plaintext",
-  "displayName": "TLS Plaintext",
-  "version": "1.1.1",
+  "name": "network-traffic",
+  "displayName": "Network Traffic",
+  "version": "1.0.0",
   "main": "main.ts",
-  "engines": { "luma": ">=4.2.0" },
+  "engines": { "luma": ">=5.0.0" },
   "dependencies": { "frida-java-bridge": "^7.1.0" },
   "luma": {
     "icon": { "kind": "file", "value": "icon.png" },
@@ -102,7 +102,7 @@
       ]
     },
     "store": {
-      "summary": "See a process's TLS traffic in plaintext: OpenSSL, BoringSSL, also linked statically as in Flutter, and Network.framework, HTTP/3 included, with each connection's host, protocol, ALPN and cipher.",
+      "summary": "See a process's network traffic as the app sees it: decrypted TLS from OpenSSL and BoringSSL, static ones too, Chromium's QUIC, and Network.framework's TCP, UDP and QUIC, with each peer and protocol.",
       "category": "networking",
       "access": { "kind": "free" }
     }

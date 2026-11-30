@@ -1,10 +1,10 @@
 /// <reference path="./instrument-typings.d.ts" />
 
-import { locateChromiumQuic } from "../../tls-plaintext/chromium-quic.js";
-import { FunctionTables } from "../../tls-plaintext/code-recognition.js";
-import { readExecutableImage } from "../../tls-plaintext/executable-image.js";
-import { machineCodeFor } from "../../tls-plaintext/machine-code.js";
-import { findErrorReportingFunctions, locateStaticBoringSsl } from "../../tls-plaintext/static-boringssl.js";
+import { locateChromiumQuic } from "../../network-traffic/chromium-quic.js";
+import { FunctionTables } from "../../network-traffic/code-recognition.js";
+import { readExecutableImage } from "../../network-traffic/executable-image.js";
+import { machineCodeFor } from "../../network-traffic/machine-code.js";
+import { findErrorReportingFunctions, locateStaticBoringSsl } from "../../network-traffic/static-boringssl.js";
 
 rpc.exports = {
     recognize(path: string, sliceOffset: number, sliceSize: number) {

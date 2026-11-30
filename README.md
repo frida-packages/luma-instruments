@@ -4,7 +4,7 @@ Instruments for [Luma](https://luma.frida.re), published in its store.
 
 | Instrument | Category | What it shows |
 | --- | --- | --- |
-| [TLS Plaintext](tls-plaintext) | Networking | A process's TLS traffic before encryption and after decryption |
+| [Network Traffic](network-traffic) | Networking | A process's network traffic as the application sees it, decrypted TLS and QUIC included |
 | [XPC Spy](xpc-spy) | IPC | The XPC messages a process sends and receives, per service |
 | [Certificates](certificates) | Cryptography | The X.509 certificates a process holds, found as live objects and in memory |
 | [Trainer](trainer) | Runtime | Where a game keeps a value such as your health, to change it or lock it |

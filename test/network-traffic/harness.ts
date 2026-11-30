@@ -1,10 +1,10 @@
 /// <reference path="./instrument-typings.d.ts" />
 
-import { locateChromiumQuic } from "../../tls-plaintext/chromium-quic.js";
-import { FunctionTables } from "../../tls-plaintext/code-recognition.js";
-import { readExecutableImage } from "../../tls-plaintext/executable-image.js";
-import { instrument } from "../../tls-plaintext/main.js";
-import { locateStaticBoringSsl } from "../../tls-plaintext/static-boringssl.js";
+import { locateChromiumQuic } from "../../network-traffic/chromium-quic.js";
+import { FunctionTables } from "../../network-traffic/code-recognition.js";
+import { readExecutableImage } from "../../network-traffic/executable-image.js";
+import { instrument } from "../../network-traffic/main.js";
+import { locateStaticBoringSsl } from "../../network-traffic/static-boringssl.js";
 
 const defaultSettings: CustomInstrumentSettingMap = {
     capturePayloads: true,
@@ -39,7 +39,7 @@ const ctx = {
 
 const actionRespond: CustomInstrumentActionResponder = {
     file: () => {
-        throw new Error("TLS Plaintext offered a file");
+        throw new Error("Network Traffic offered a file");
     },
     show: child => console.log(`respond.show ${child?.id ?? "page"}`),
 };

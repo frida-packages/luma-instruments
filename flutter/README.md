@@ -126,7 +126,7 @@ narrower, the rows fold and the page scrolls.
   such as Blutter, take the `App` binary this instrument saves and the Dart
   version it names.
 - **Send or replay messages.**
-- **Show Flutter's HTTPS traffic.** That is TLS Plaintext's to show: it finds
+- **Show Flutter's HTTPS traffic.** That is Network Traffic's to show: it finds
   the BoringSSL built into the engine, which `dart:io` uses, and the
   platform's own, which plugins such as `cupertino_http` go through.
 - **See an engine before it runs.** A macOS Flutter app starts its engine when

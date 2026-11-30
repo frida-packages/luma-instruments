@@ -58,5 +58,5 @@ python3 -c 'import ssl, sys, time; context = ssl.create_default_context(cafile=s
     /opt/homebrew/etc/openssl@3/cert.pem
 ```
 
-or to a URLSession client such as `test/tls-plaintext/fetch.swift`, whose
+or to a URLSession client such as `test/network-traffic/fetch.swift`, whose
 server's chain shows up as SecCertificates.

@@ -1,18 +1,18 @@
-# TLS Plaintext test fixtures
+# Network Traffic test fixtures
 
 `harness.ts` loads the instrument with a fake context that prints every
 stream and widget call. `instrument-typings.d.ts` is what Luma generates for
 the instrument's settings and widgets; regenerate it when they change, or when
 Luma's typings do, with
-`python3 test/generate-typings.py ~/src/luma tls-plaintext test/tls-plaintext/instrument-typings.d.ts`.
+`python3 test/generate-typings.py ~/src/luma network-traffic test/network-traffic/instrument-typings.d.ts`.
 
 Targets, built outside the repository:
 
 ```sh
-swiftc -o /tmp/fetch test/tls-plaintext/fetch.swift
+swiftc -o /tmp/fetch test/network-traffic/fetch.swift
 /tmp/fetch https://api.github.com/zen       # URLSession over HTTP/2
 /tmp/fetch https://example.com/             # URLSession over HTTP/3
-/opt/homebrew/bin/python3 test/tls-plaintext/fetch.py https://example.com/ 10
+/opt/homebrew/bin/python3 test/network-traffic/fetch.py https://example.com/ 10
 ```
 
 The Python target imports `ssl` only after the delay, so attaching before it
@@ -22,20 +22,20 @@ The instrument imports Frida's Java bridge, so install it into the
 instrument's own `node_modules` first:
 
 ```sh
-npm install --prefix tls-plaintext --no-save --no-package-lock frida-java-bridge@^7.1.0
+npm install --prefix network-traffic --no-save --no-package-lock frida-java-bridge@^7.1.0
 ```
 
 From the repository root, either attach with the CLI:
 
 ```sh
-frida -p <pid> -l test/tls-plaintext/harness.ts
+frida -p <pid> -l test/network-traffic/harness.ts
 ```
 
 or drive a scenario with `run.py`, which takes a pid or a command line to
 spawn, then steps:
 
 ```sh
-python3 test/tls-plaintext/run.py <pid> wait=5 \
+python3 test/network-traffic/run.py <pid> wait=5 \
     'configure={"capturePayloads":false,"chunkLimit":4096}' wait=5 \
     'configure={"capturePayloads":true,"hostPattern":"example","chunkLimit":64}' wait=5 \
     dispose wait=5
@@ -68,14 +68,14 @@ Attaching needs the targets signed with `com.apple.security.get-task-allow`:
 ```sh
 openssl req -x509 -newkey rsa:2048 -nodes -keyout $DIR/key.pem -out $DIR/cert.pem \
     -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1
-python3 test/tls-plaintext/http3-server.py 47444 $DIR &
-python3 test/tls-plaintext/loopback-server.py 47443 $DIR &
-swiftc -o $DIR/fetch test/tls-plaintext/fetch.swift
-swiftc -o $DIR/nw-connection test/tls-plaintext/nw-connection.swift
+python3 test/network-traffic/http3-server.py 47444 $DIR &
+python3 test/network-traffic/loopback-server.py 47443 $DIR &
+swiftc -o $DIR/fetch test/network-traffic/fetch.swift
+swiftc -o $DIR/nw-connection test/network-traffic/nw-connection.swift
 /usr/libexec/PlistBuddy -c "Add :com.apple.security.get-task-allow bool true" $DIR/entitlements.plist
 codesign -f -s - --entitlements $DIR/entitlements.plist $DIR/fetch $DIR/nw-connection
 $DIR/fetch https://localhost:47444/ --h3 &
-python3 test/tls-plaintext/run.py $! wait=5 dispose
+python3 test/network-traffic/run.py $! wait=5 dispose
 ```
 
 Look for the `Network` row saying how many connections and reads it found
@@ -116,8 +116,8 @@ found when the binaries below were checked by hand, the Flutter SDK's ones
 against its symbols, and fails on any difference:
 
 ```sh
-python3 test/tls-plaintext/recognize.py \
-    --expect=test/tls-plaintext/static-boringssl-expected.json \
+python3 test/network-traffic/recognize.py \
+    --expect=test/network-traffic/static-boringssl-expected.json \
     flutter-3.50.1-release=…/FlutterMacOS \
     flutter-3.50.1-android=…/arm64-v8a/libflutter.so \
     rustdesk-1.4.6=…/FlutterMacOS …
@@ -156,7 +156,7 @@ third round, so new sessions appear. `loopback-server.py` serves it on
 ```sh
 openssl req -x509 -newkey rsa:2048 -nodes -keyout $DIR/key.pem -out $DIR/cert.pem \
     -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost
-python3 test/tls-plaintext/loopback-server.py 47443 $DIR &
+python3 test/network-traffic/loopback-server.py 47443 $DIR &
 ```
 
 Build the app as `test/flutter/README.md` describes for its target, with
@@ -167,7 +167,7 @@ this folder's `main.dart` and `MainFlutterWindow.swift`, `LSUIElement`, and
 
 ```sh
 A=tls_target/build/macos/Build/Products/Release/tls_target.app/Contents/MacOS/tls_target
-python3 test/tls-plaintext/run.py $A 'configure={"capturePayloads":true,"chunkLimit":65536}' wait=13 \
+python3 test/network-traffic/run.py $A 'configure={"capturePayloads":true,"chunkLimit":65536}' wait=13 \
     count=sent,$DIR/request-body count=received,$DIR/get-response count=received,$DIR/post-response \
     'configure={"capturePayloads":true,"hostPattern":"^nomatch$","chunkLimit":65536}' \
     clear=connections wait=4 dispose
@@ -194,10 +194,10 @@ platform 35, without Gradle, fetching OkHttp and Cronet from Maven:
 
 ```sh
 export ANDROID_HOME=…
-test/tls-plaintext/build-android-target.sh $DIR
+test/network-traffic/build-android-target.sh $DIR
 adb install $DIR/tls-target.apk
-python3 test/tls-plaintext/loopback-server.py 47443 $DIR &
-python3 test/tls-plaintext/http3-server.py 47444 $DIR &
+python3 test/network-traffic/loopback-server.py 47443 $DIR &
+python3 test/network-traffic/http3-server.py 47444 $DIR &
 adb reverse tcp:47443 tcp:47443
 adb reverse tcp:47444 tcp:47444
 ```
@@ -206,7 +206,7 @@ A target of `am:COMPONENT EXTRAS` spawns an app with `am start`, so that it
 gets its extras, and attaches before it runs:
 
 ```sh
-python3 test/tls-plaintext/run.py --usb \
+python3 test/network-traffic/run.py --usb \
     'am:re.frida.tlstarget/.MainActivity --es mode okhttp --es url https://localhost:47444/payload/3000' \
     'configure={"capturePayloads":true,"chunkLimit":65536}' wait=8 \
     count=sent,$DIR/request-body dispose

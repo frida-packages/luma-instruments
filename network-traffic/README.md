@@ -1,8 +1,8 @@
-# TLS Plaintext
+# Network Traffic
 
-Shows a process's TLS traffic as the application sees it: what it hands the
-TLS library to encrypt, and what the library hands back after decrypting. It
-hooks `SSL_read` and `SSL_write` (and `SSL_read_ex` and `SSL_write_ex` where
+Shows a process's network traffic as the application sees it. For TLS, that is
+what it hands the TLS library to encrypt, and what the library hands back after
+decrypting. It hooks `SSL_read` and `SSL_write` (and `SSL_read_ex` and `SSL_write_ex` where
 they exist) in every loaded module that exports them, the API that OpenSSL,
 BoringSSL and LibreSSL share:
 
