@@ -62,7 +62,7 @@ For the harness, install it into the instrument's own `node_modules`, which
 is not part of the instrument and is not checked in:
 
 ```sh
-npm install --prefix electron --no-save --no-package-lock frida-electron-bridge@^1.0.1
+npm install --prefix electron --no-save --no-package-lock frida-electron-bridge@^1.0.3
 ```
 
 `run.py` launches a fixture with a throwaway user data folder, attaches to the

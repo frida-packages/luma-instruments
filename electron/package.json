@@ -4,7 +4,7 @@
   "version": "1.2.0",
   "main": "main.ts",
   "engines": { "luma": ">=5.0.0" },
-  "dependencies": { "frida-electron-bridge": "^1.0.1" },
+  "dependencies": { "frida-electron-bridge": "^1.0.3" },
   "luma": {
     "icon": { "kind": "file", "value": "icon.png" },
     "compatibility": { "platforms": ["darwin", "linux"] },

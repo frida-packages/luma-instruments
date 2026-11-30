@@ -77,5 +77,15 @@ function darwinArgv(): string[] {
 }
 
 function linuxArgv(): string[] {
-    return File.readAllText("/proc/self/cmdline").split("\0").filter(argument => argument.length !== 0);
+    const bytes = new Uint8Array(File.readAllBytes("/proc/self/cmdline"));
+    const buffer = Memory.alloc(bytes.length);
+    buffer.writeByteArray(bytes.buffer as ArrayBuffer);
+
+    const values: string[] = [];
+    for (let start = 0; start !== bytes.length;) {
+        const end = bytes.indexOf(0, start);
+        values.push(buffer.add(start).readUtf8String(end - start)!);
+        start = end + 1;
+    }
+    return values;
 }
