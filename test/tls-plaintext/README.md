@@ -36,7 +36,10 @@ python3 test/tls-plaintext/run.py <pid> wait=5 \
 
 `clear=sent`, `clear=received` and `clear=connections` choose that widget's
 **Clear**. `dispose` reports whether every hooked prologue is back to its
-original bytes.
+original bytes. `host=COMMAND` runs a shell command on this machine, such as one
+that restarts a server so that the target opens a new connection.
+
+`--usb` and `--remote=HOST:PORT` choose another device than the local one.
 
 ## Network.framework
 
@@ -164,3 +167,43 @@ Look for the `Libraries` row of `FlutterMacOS` saying all five functions are
 hooked, `Connections` rows with `localhost` and `FlutterMacOS`, each count
 equal to the number of rounds captured, no events once the pattern matches
 nothing, and every prologue restored.
+
+## Android
+
+`android-target/` holds an app that, every 2 s, does what its `mode` extra
+says: `urlconnection` fetches the `url` extra and posts 5000 known bytes to
+`/digest` through `HttpsURLConnection`, and `okhttp` does the same through
+OkHttp, both over Conscrypt and accepting any certificate; `webview` shows the
+URL in a WebView, after `delay` milliseconds, and reloads it; `cronet` fetches
+it with Cronet, over QUIC too with `--ez quic true`. Cronet checks the
+server's certificate, so give it a public URL. The app shows over the
+keyguard and keeps the screen on, since Android stops an app in the
+background from using the network. `build-android-target.sh` builds it with
+the Android SDK's build tools 35 and platform 35, without Gradle, fetching
+OkHttp and Cronet from Maven:
+
+```sh
+export ANDROID_HOME=…
+test/tls-plaintext/build-android-target.sh $DIR
+adb install $DIR/tls-target.apk
+python3 test/tls-plaintext/loopback-server.py 47443 $DIR &
+python3 test/tls-plaintext/http3-server.py 47444 $DIR &
+adb reverse tcp:47443 tcp:47443
+adb reverse tcp:47444 tcp:47444
+```
+
+A target of `am:COMPONENT EXTRAS` spawns an app with `am start`, so that it
+gets its extras, and attaches before it runs:
+
+```sh
+python3 test/tls-plaintext/run.py --usb \
+    'am:re.frida.tlstarget/.MainActivity --es mode okhttp --es url https://localhost:47444/payload/3000' \
+    'configure={"capturePayloads":true,"chunkLimit":65536}' wait=8 \
+    count=sent,$DIR/request-body dispose
+```
+
+Against `loopback-server.py`, look for byte-exact counts from
+`urlconnection`; against `http3-server.py`, for `okhttp` and `webview`
+streams declared as `h2` or framed from the connection preface. For a
+WebView or Cronet connection opened before the harness, attach by pid, then
+`host=` a command that restarts the server.
