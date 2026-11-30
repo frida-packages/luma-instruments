@@ -3,7 +3,7 @@
   "displayName": "React Native",
   "version": "1.1.0",
   "main": "main.ts",
-  "engines": { "luma": ">=4.1.0" },
+  "engines": { "luma": ">=5.0.0" },
   "luma": {
     "icon": { "kind": "file", "value": "icon.png" },
     "compatibility": { "platforms": ["darwin"], "archs": ["arm64"] },

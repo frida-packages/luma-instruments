@@ -1,4 +1,5 @@
 import { BundleCatalog, type OfferReply } from "./bundles.js";
+import { Conversations } from "./conversations.js";
 import { JsiEvaluator } from "./jsi-evaluator.js";
 import { ModuleTable } from "./module-table.js";
 import { currentPlatform } from "./platforms.js";
@@ -23,10 +24,14 @@ export const instrument: CustomInstrument = {
         const pages = new RuntimePages(ctx.children("runtime"), table, registry);
         const modules = new ModuleTable(ctx.widget("modules"));
         const traffic = new TrafficView(ctx.widget("traffic"), ctx.widget("detail"), settings, modules);
+        const conversations = new Conversations(ctx, settings);
         const bundles = new BundleCatalog(ctx.widget("bundles"));
         const rendezvous = new Rendezvous(registry, new JsiEvaluator(), platform, {
             onOwnerLearned: runtime => sessions.onOwnerLearned(runtime),
-            onRuntimeClosed: runtime => sessions.onRuntimeClosed(runtime),
+            onRuntimeClosed: runtime => {
+                sessions.onRuntimeClosed(runtime);
+                conversations.close(runtime);
+            },
         });
         const plan = {
             moduleNames: () => {
@@ -37,7 +42,10 @@ export const instrument: CustomInstrument = {
             bridgeTable: () => platform.bridgeTable(),
         };
         const sessions = new RuntimeSessions(registry, rendezvous, settings, plan, {
-            onTraffic: (runtime, drained) => traffic.add(runtime, drained),
+            onTraffic: (runtime, drained) => {
+                traffic.add(runtime, drained);
+                conversations.add(runtime, drained);
+            },
             onSettled: (runtime, settlement) => pages.onSettled(runtime, settlement),
             onWatching: (runtime, reply) => traffic.note(watchingSummary(runtime, reply)),
         });

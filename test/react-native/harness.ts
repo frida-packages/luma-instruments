@@ -32,6 +32,19 @@ const ctx = {
     emit(value: unknown) {
         console.log("emit", printable(value));
     },
+    openStream(options: CustomInstrumentStreamOptions) {
+        console.log("openStream", printable(options));
+        let lastMessage = 0;
+        const carry = (direction: string) => (message: CustomInstrumentStreamMessage) => {
+            console.log(`${options.label}.${direction}Message`, printable(message));
+            return ++lastMessage;
+        };
+        return {
+            sentMessage: carry("sent"),
+            receivedMessage: carry("received"),
+            close: () => console.log(`${options.label}.close()`),
+        };
+    },
     widget: (id: string) => widgetProxy(id),
     children(template: string) {
         return {

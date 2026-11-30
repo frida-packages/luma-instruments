@@ -118,8 +118,7 @@ export class TrafficView {
     #addCall(runtime: Runtime, record: TrafficRecord): void {
         this.#seen++;
         this.#counter.count(record.module);
-        const pattern = this.#settings.trafficPattern;
-        if (pattern !== null && !pattern.test(`${record.module}.${record.method}`)) {
+        if (!this.#settings.shows(record.module, record.method)) {
             return;
         }
         const call: Call = { id: `${runtime.number}:${record.seq}`, runtime, record, update: null };
@@ -184,7 +183,7 @@ function fullCall(call: Call): unknown {
     };
 }
 
-function parsed(text: string): unknown {
+export function parsed(text: string): unknown {
     try {
         return JSON.parse(text);
     } catch (e) {

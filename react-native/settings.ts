@@ -16,4 +16,8 @@ export class Settings {
         this.bytesPerCall = settings.bytesPerCall;
         this.callsKept = settings.callsKept;
     }
+
+    shows(module: string, method: string): boolean {
+        return this.trafficPattern?.test(`${module}.${method}`) ?? true;
+    }
 }
