@@ -54,6 +54,8 @@ const hookableExports = [
     "nw_connection_receive_with_context",
     "nw_connection_receive_message",
     "nw_connection_receive_message_with_context",
+    "nw_connection_receive_multiple",
+    "nw_connection_group_set_receive_handler",
 ];
 const hookableFunctions = findHookableFunctions();
 const pristinePrologues = snapshotPrologues();

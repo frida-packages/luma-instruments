@@ -1,4 +1,6 @@
+const BLOCK_HAS_COPY_DISPOSE = 1 << 25;
 const BLOCK_IS_GLOBAL = 1 << 28;
+const BLOCK_HAS_SIGNATURE = 1 << 30;
 
 const flagsOffset = Process.pointerSize;
 const invokeOffset = flagsOffset + 8;
@@ -26,6 +28,16 @@ export class BlockRuntime {
 
     isMallocBlock(object: NativePointer): boolean {
         return object.readPointer().strip().equals(this.#mallocBlockClass);
+    }
+
+    signatureOf(block: NativePointer): string | null {
+        const flags = block.add(flagsOffset).readU32();
+        if ((flags & BLOCK_HAS_SIGNATURE) === 0) {
+            return null;
+        }
+        const descriptor = block.add(descriptorOffset).readPointer().strip();
+        const signatureSlot = ((flags & BLOCK_HAS_COPY_DISPOSE) !== 0) ? 4 : 2;
+        return descriptor.add(signatureSlot * Process.pointerSize).readPointer().strip().readUtf8String();
     }
 
     makeGlobal(invoke: NativePointer): NativePointer {

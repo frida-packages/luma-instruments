@@ -1,5 +1,5 @@
 import { BlockRuntime } from "./block.js";
-import { NetworkObjects, type ExistingConnections } from "./existing-network-connections.js";
+import { NetworkObjects, type ExistingConnections, type ReadDelivery } from "./existing-network-connections.js";
 import { NetworkConnections, type ConnectionTransport } from "./network-connection.js";
 import { QuicFlowStreams } from "./quic-flow-streams.js";
 import type { Direction, TlsLibrary, TlsTrafficObserver } from "./tls-libraries.js";
@@ -24,13 +24,22 @@ interface DeferredSend {
     state: "in-flight" | "processed";
 }
 
-const receiveEntryPoints: [name: string, completionIndex: number][] = [
-    ["nw_connection_receive", 3],
-    ["nw_connection_receive_with_context", 4],
-    ["nw_connection_receive_message", 1],
-    ["nw_connection_receive_message_with_context", 2],
+interface PendingReceive {
+    connection: NativePointer;
+    deliveries: Deliveries;
+}
+
+type Deliveries = ReadDelivery | "until-complete";
+
+const receiveEntryPoints: [name: string, completionIndex: number, deliveries: Deliveries][] = [
+    ["nw_connection_receive", 3, "one"],
+    ["nw_connection_receive_with_context", 4, "one"],
+    ["nw_connection_receive_message", 1, "one"],
+    ["nw_connection_receive_message_with_context", 2, "one"],
+    ["nw_connection_receive_multiple", 3, "until-complete"],
 ];
 const sendCompletionIndex = 4;
+const groupReceiveHandlerIndex = 3;
 
 export class NetworkFrameworkTap {
     readonly #observer: TlsTrafficObserver;
@@ -45,7 +54,8 @@ export class NetworkFrameworkTap {
     readonly #mapData: NativeFunction<NativePointer, [NativePointerValue, NativePointerValue, NativePointerValue]>;
     readonly #listeners: InvocationListener[] = [];
     readonly #hookedCompletions = new Set<string>();
-    readonly #pendingReceives = new Map<string, NativePointer>();
+    readonly #pendingReceives = new Map<string, PendingReceive>();
+    readonly #groupReceiveHandlers = new Set<string>();
     readonly #pendingSends = new Map<string, DeferredSend>();
     readonly #deferredSends = new Map<string, DeferredSend[]>();
     readonly #transports = new Map<string, ConnectionTransport>();
@@ -71,7 +81,7 @@ export class NetworkFrameworkTap {
 
         this.#watchEntryPoints(network);
         this.#watchDeallocation();
-        const existing = this.#objects.findExisting(connection => this.#deallocating.has(connection.toString()));
+        const existing = this.#objects.findExisting(object => this.#deallocating.has(object.toString()));
         this.#adopt(existing);
         observer.onLibrary({ module: network.name, backend: "Network.framework connections", status: hookedStatus(existing) });
     }
@@ -92,10 +102,10 @@ export class NetworkFrameworkTap {
 
     #watchEntryPoints(network: Module): void {
         const tap = this;
-        for (const [name, completionIndex] of receiveEntryPoints) {
+        for (const [name, completionIndex, deliveries] of receiveEntryPoints) {
             this.#listeners.push(Interceptor.attach(network.getExportByName(name), {
                 onEnter(args) {
-                    this.completion = tap.#awaitReceive(args[0], args[completionIndex]);
+                    this.completion = tap.#awaitReceive({ connection: args[0], deliveries }, args[completionIndex]);
                     args[completionIndex] = this.completion;
                 },
                 onLeave() {
@@ -111,11 +121,25 @@ export class NetworkFrameworkTap {
                 tap.#onSendReturned(this.deferred);
             },
         }));
+        this.#listeners.push(Interceptor.attach(network.getExportByName("nw_connection_group_set_receive_handler"), {
+            onEnter(args) {
+                this.handler = args[groupReceiveHandlerIndex];
+                if (!this.handler.isNull()) {
+                    this.handler = tap.#awaitGroupMessages(this.handler);
+                    args[groupReceiveHandlerIndex] = this.handler;
+                }
+            },
+            onLeave() {
+                if (!this.handler.isNull()) {
+                    tap.#blocks.release(this.handler);
+                }
+            },
+        }));
     }
 
-    #awaitReceive(connection: NativePointer, completion: NativePointer): NativePointer {
+    #awaitReceive(receive: PendingReceive, completion: NativePointer): NativePointer {
         const block = this.#blocks.copy(completion);
-        this.#pendingReceives.set(block.toString(), connection);
+        this.#pendingReceives.set(block.toString(), receive);
         this.#hookCompletion(block);
         return block;
     }
@@ -168,21 +192,30 @@ export class NetworkFrameworkTap {
         }
     }
 
-    #watchDeallocation(): void {
-        const tap = this;
-        this.#listeners.push(Interceptor.attach(this.#objects.connectionDealloc, {
-            onEnter(args) {
-                this.connection = args[0];
-                tap.#onDeallocating(this.connection);
-            },
-            onLeave() {
-                tap.#deallocating.delete(this.connection.toString());
-            },
-        }));
+    #awaitGroupMessages(handler: NativePointer): NativePointer {
+        const block = this.#blocks.copy(handler);
+        this.#groupReceiveHandlers.add(block.toString());
+        this.#hookCompletion(block);
+        return block;
     }
 
-    #onDeallocating(connection: NativePointer): void {
-        const key = connection.toString();
+    #watchDeallocation(): void {
+        const tap = this;
+        for (const dealloc of this.#objects.deallocs) {
+            this.#listeners.push(Interceptor.attach(dealloc, {
+                onEnter(args) {
+                    this.object = args[0];
+                    tap.#onDeallocating(this.object);
+                },
+                onLeave() {
+                    tap.#deallocating.delete(this.object.toString());
+                },
+            }));
+        }
+    }
+
+    #onDeallocating(object: NativePointer): void {
+        const key = object.toString();
         this.#deallocating.add(key);
         const transport = this.#transports.get(key);
         if (transport?.kind === "multiplexed") {
@@ -204,12 +237,16 @@ export class NetworkFrameworkTap {
         this.#observer.onFree(session.key);
     }
 
-    #adopt({ connections, pendingReads }: ExistingConnections): void {
-        for (const { completion, connection } of pendingReads) {
-            this.#pendingReceives.set(completion.toString(), connection);
+    #adopt({ connections, pendingReads, groups, groupHandlers }: ExistingConnections): void {
+        for (const { completion, connection, delivery } of pendingReads) {
+            this.#pendingReceives.set(completion.toString(), { connection, deliveries: delivery });
             this.#hookCompletion(completion);
         }
-        connections.forEach(connection => this.#connections.release(connection));
+        for (const { handler } of groupHandlers) {
+            this.#groupReceiveHandlers.add(handler.toString());
+            this.#hookCompletion(handler);
+        }
+        [...connections, ...groups].forEach(object => this.#connections.release(object));
     }
 
     #hookCompletion(block: NativePointer): void {
@@ -231,8 +268,11 @@ export class NetworkFrameworkTap {
         const key = args[0].toString();
         const receiving = this.#pendingReceives.get(key);
         if (receiving !== undefined) {
-            this.#pendingReceives.delete(key);
-            this.#onReceived(receiving, args[1], args[2]);
+            this.#onReceiveCompleted(key, receiving, args);
+            return;
+        }
+        if (this.#groupReceiveHandlers.has(key)) {
+            this.#onGroupMessage(args[1], args[2]);
             return;
         }
         const send = this.#pendingSends.get(key);
@@ -243,12 +283,47 @@ export class NetworkFrameworkTap {
         }
     }
 
+    #onReceiveCompleted(key: string, { connection, deliveries }: PendingReceive, args: InvocationArguments): void {
+        switch (deliveries) {
+            case "one":
+                this.#pendingReceives.delete(key);
+                this.#onReceived(connection, args[1], args[2]);
+                break;
+            case "until-complete":
+                if ((args[3].toInt32() & 1) === 1 || !args[4].isNull()) {
+                    this.#pendingReceives.delete(key);
+                }
+                this.#onReceived(connection, args[1], args[2]);
+                break;
+            case "batch":
+                this.#pendingReceives.delete(key);
+                for (let index = 0; index !== args[3].toUInt32(); index++) {
+                    const slot = index * Process.pointerSize;
+                    this.#onReceived(connection, args[1].add(slot).readPointer(), args[2].add(slot).readPointer());
+                }
+                break;
+        }
+    }
+
     #onReceived(connection: NativePointer, content: NativePointer, context: NativePointer): void {
         if (content.isNull()) {
             return;
         }
         const route = this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined);
         this.#report(route, "received", content);
+    }
+
+    #onGroupMessage(content: NativePointer, context: NativePointer): void {
+        const connection = this.#connections.copyConnectionOf(context);
+        if (connection.isNull()) {
+            return;
+        }
+        const stream = this.#connections.groupStreamOf(connection, context);
+        const route = (stream !== null)
+            ? { session: this.#joinGroup(stream.group, connection), channel: stream.streamId }
+            : this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined);
+        this.#report(route, "received", content);
+        this.#connections.release(connection);
     }
 
     #flushDeferredSends(lane: string): void {
@@ -334,9 +409,9 @@ export class NetworkFrameworkTap {
     }
 }
 
-function hookedStatus({ connections, pendingReads }: ExistingConnections): string {
-    return `Hooked nw_connection_send and nw_connection_receive; ${counted(connections.length, "connection")} already open, `
-        + `${counted(pendingReads.length, "read")} pending`;
+function hookedStatus({ connections, pendingReads, groupHandlers }: ExistingConnections): string {
+    return `Hooked sends and receives; ${counted(connections.length, "connection")} already open, `
+        + `${counted(pendingReads.length, "read")} pending, ${counted(groupHandlers.length, "connection group")} receiving`;
 }
 
 function laneOf(connection: NativePointer, context: NativePointer): string {

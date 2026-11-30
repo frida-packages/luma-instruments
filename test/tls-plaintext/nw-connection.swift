@@ -16,8 +16,12 @@ case "tcp":
     exchange(using: .tcp)
 case "quic":
     exchangeOverQuic()
+case "quic-messages":
+    exchangeMessagesOverQuic()
+case "rare-calls":
+    exchangeThroughRareCalls()
 default:
-    fatalError("the mode is tls, tcp or quic")
+    fatalError("the mode is tls, tcp, quic, quic-messages or rare-calls")
 }
 
 func exchange(using parameters: NWParameters) {
@@ -67,6 +71,75 @@ func exchangeOverQuic() {
     group.cancel()
     sleep(1)
 }
+
+func exchangeMessagesOverQuic() {
+    let group = NWConnectionGroup(with: NWMultiplexGroup(to: .hostPort(host: "127.0.0.1", port: port)),
+                                  using: NWParameters(quic: trustingQUIC(.bidirectional)))
+    let ready = DispatchSemaphore(value: 0)
+    group.stateUpdateHandler = { state in
+        print("group state \(state)")
+        if case .ready = state {
+            ready.signal()
+        }
+    }
+    group.setReceiveHandler { message, content, isComplete in
+        print("message received \(content?.count ?? 0) bytes, complete \(isComplete)")
+    }
+    group.start(queue: queue)
+    ready.wait()
+    group.send(content: http3Request("/first")) { error in print("/first sent \(String(describing: error))") }
+    waitForEnter()
+    group.send(content: http3Request("/second")) { error in print("/second sent \(String(describing: error))") }
+    sleep(2)
+    group.cancel()
+    sleep(1)
+}
+
+func exchangeThroughRareCalls() {
+    let parameters = nw_parameters_create_secure_tcp({ tls in
+        trustAnyCertificate(nw_tls_copy_sec_protocol_options(tls))
+    }, _nw_parameters_configure_protocol_default_configuration)
+    let connection = nw_connection_create(nw_endpoint_create_host("127.0.0.1", "\(port)"), parameters)
+    let ready = DispatchSemaphore(value: 0)
+    nw_connection_set_state_changed_handler(connection) { state, _ in
+        print("state \(state)")
+        if state == nw_connection_state_ready {
+            ready.signal()
+        }
+    }
+    nw_connection_set_queue(connection, queue)
+    nw_connection_start(connection)
+    ready.wait()
+    receiveMultiple(on: connection)
+    nw_connection_send_idempotent(connection, http1Request("/first").withUnsafeBytes { DispatchData(bytes: $0) } as __DispatchData,
+                                  _nw_content_context_default_message, true)
+    waitForEnter()
+    nw_connection_batch(connection) {
+        nw_connection_send(connection, http1Request("/second").withUnsafeBytes { DispatchData(bytes: $0) } as __DispatchData,
+                           _nw_content_context_default_message, true) { _ in print("/second sent") }
+    }
+    sleep(1)
+    nw_connection_cancel(connection)
+    sleep(1)
+}
+
+func receiveMultiple(on connection: nw_connection_t) {
+    nw_connection_receive_multiple(connection, 1, 65536) { content, _, isComplete, error in
+        print("received \(content.map { ($0 as DispatchData).count } ?? 0) bytes, complete \(isComplete)")
+        if isComplete && error == nil {
+            receiveMultiple(on: connection)
+        }
+    }
+}
+
+@_silgen_name("nw_connection_send_idempotent")
+func nw_connection_send_idempotent(_ connection: nw_connection_t, _ content: __DispatchData?, _ context: nw_content_context_t,
+                                   _ isComplete: Bool)
+
+@_silgen_name("nw_connection_receive_multiple")
+func nw_connection_receive_multiple(_ connection: nw_connection_t, _ minimumIncompleteLength: UInt32, _ maximumLength: UInt32,
+                                    _ completion: @escaping @convention(block) (__DispatchData?, nw_content_context_t?, Bool,
+                                                                                nw_error_t?) -> Void)
 
 func request(_ path: String, over group: NWConnectionGroup) {
     let stream = NWConnection(from: group)!

@@ -44,12 +44,14 @@ original bytes.
 127.0.0.1, using the certificate in its folder, and needs Hypercorn with its
 HTTP/3 support (`pip install 'hypercorn[h3]'`). `fetch.swift` accepts a
 self-signed certificate for `localhost` only, and moves to HTTP/3 with
-`--h3`. `nw-connection.swift` exchanges two HTTP/1.1 requests over an
-`NWConnection` with TLS (accepting any certificate) or plain TCP, or three
-HTTP/3 requests over an `NWConnectionGroup`, and waits for Enter before the
-last one, so that the harness can be attached to a connection that is
-already open. Attaching needs the targets signed with
-`com.apple.security.get-task-allow`:
+`--h3`. `nw-connection.swift` exchanges two HTTP/1.1 requests over an `NWConnection`
+with TLS (accepting any certificate) or plain TCP, or three HTTP/3 requests
+over an `NWConnectionGroup`, as streams of its own or as the group's messages
+(`quic-messages`), or two HTTP/1.1 requests through less common C calls
+(`rare-calls`: `nw_connection_send_idempotent`, `nw_connection_batch` and
+`nw_connection_receive_multiple`), and waits for Enter before the last one, so
+that the harness can be attached to a connection that is already open.
+Attaching needs the targets signed with `com.apple.security.get-task-allow`:
 
 ```sh
 openssl req -x509 -newkey rsa:2048 -nodes -keyout $DIR/key.pem -out $DIR/cert.pem \
@@ -70,8 +72,8 @@ already open, one stream for the HTTP/3 connection with `h3` as its protocol
 and each chunk's QUIC stream as its `channel`, `libboringssl.dylib` left
 unhooked, and every `nw_connection_*` prologue restored. Without `--h3`, or
 against `loopback-server.py`, which offers only HTTP/1.1, the same holds for
-`h2` and `http/1.1`. `nw-connection` takes `tls 47443`, `tcp PORT` against
-any HTTP/1 server, and `quic 47444`.
+`h2` and `http/1.1`. `nw-connection` takes `tls 47443`, `rare-calls 47443`,
+`tcp PORT` against any HTTP/1 server, `quic 47444` and `quic-messages 47444`.
 
 ## Static BoringSSL
 

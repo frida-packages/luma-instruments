@@ -6,6 +6,11 @@ export type ConnectionTransport =
     | { kind: "multiplexed"; quic: NativePointer }
     | { kind: "quic-stream"; group: string; streamId: number };
 
+export interface GroupStream {
+    group: string;
+    streamId: number;
+}
+
 type NetworkFunctions = ReturnType<typeof bindNetworkFunctions>;
 
 const NW_ENDPOINT_TYPE_ADDRESS = 1;
@@ -20,6 +25,8 @@ export class NetworkConnections {
     readonly #nw: NetworkFunctions;
     readonly #applicationProtocolVisitor: NativePointer;
     readonly #applicationProtocolVisits = new Map<ThreadId, (options: NativePointer) => void>();
+    readonly #contextMetadataVisitor: NativePointer;
+    readonly #contextMetadataVisits = new Map<ThreadId, (metadata: NativePointer) => void>();
     #tlsDefinition: NativePointer | null = null;
 
     constructor(network: Module, blocks: BlockRuntime) {
@@ -28,6 +35,10 @@ export class NetworkConnections {
             this.#applicationProtocolVisits.get(Process.getCurrentThreadId())!(options);
             return 1;
         }, "bool", ["pointer", "pointer"]));
+        this.#contextMetadataVisitor = blocks.makeGlobal(new NativeCallback((_block, _definition, metadata) => {
+            this.#contextMetadataVisits.get(Process.getCurrentThreadId())!(metadata);
+            return 1;
+        }, "bool", ["pointer", "pointer", "pointer"]));
     }
 
     transportOf(connection: NativePointer): ConnectionTransport | null {
@@ -86,6 +97,24 @@ export class NetworkConnections {
         return details;
     }
 
+    copyConnectionOf(context: NativePointer): NativePointer {
+        return this.#nw.contextCopyConnection(context);
+    }
+
+    groupStreamOf(connection: NativePointer, message: NativePointer): GroupStream | null {
+        const nw = this.#nw;
+        let streamId: number | undefined;
+        const thread = Process.getCurrentThreadId();
+        this.#contextMetadataVisits.set(thread, metadata => {
+            if (streamId === undefined && nw.metadataIsQuicStream(metadata)) {
+                streamId = this.#streamIdOf(metadata);
+            }
+        });
+        nw.contextForeachProtocolMetadata(message, this.#contextMetadataVisitor);
+        this.#contextMetadataVisits.delete(thread);
+        return (streamId !== undefined) ? { group: this.#groupOf(connection), streamId } : null;
+    }
+
     retain(object: NativePointer): NativePointer {
         return this.#nw.retain(object);
     }
@@ -104,10 +133,13 @@ export class NetworkConnections {
     }
 
     #quicStreamTransport(connection: NativePointer, metadata: NativePointer): ConnectionTransport {
+        return { kind: "quic-stream", group: this.#groupOf(connection), streamId: this.#streamIdOf(metadata)! };
+    }
+
+    #groupOf(connection: NativePointer): string {
         const uuid = Memory.alloc(uuidSize);
         this.#nw.groupUuid(connection, uuid);
-        const group = Array.from(new Uint8Array(uuid.readByteArray(uuidSize)!), byte => byte.toString(16).padStart(2, "0")).join("");
-        return { kind: "quic-stream", group, streamId: this.#streamIdOf(metadata)! };
+        return Array.from(new Uint8Array(uuid.readByteArray(uuidSize)!), byte => byte.toString(16).padStart(2, "0")).join("");
     }
 
     #streamIdOf(stream: NativePointer): number | undefined {
@@ -137,6 +169,9 @@ export class NetworkConnections {
     #hostnameOf(connection: NativePointer): string | null {
         const nw = this.#nw;
         const endpoint = nw.copyEndpoint(connection);
+        if (endpoint.isNull()) {
+            return null;
+        }
         const hostname = (nw.endpointType(endpoint) === NW_ENDPOINT_TYPE_HOST) ? stringAt(nw.endpointHostname(endpoint)) : null;
         nw.release(endpoint);
         return hostname;
@@ -228,6 +263,8 @@ function bindNetworkFunctions(network: Module) {
         definitionIdentifier: bind("nw_protocol_definition_get_identifier", "pointer", ["pointer"]),
         copyTlsDefinition: bind("nw_protocol_copy_tls_definition", "pointer", []),
         copyProtocolMetadata: bind("nw_connection_copy_protocol_metadata", "pointer", ["pointer", "pointer"]),
+        contextCopyConnection: bind("nw_content_context_copy_connection", "pointer", ["pointer"]),
+        contextForeachProtocolMetadata: bind("nw_content_context_foreach_protocol_metadata", "void", ["pointer", "pointer"]),
         contextCopyProtocolMetadata: bind("nw_content_context_copy_protocol_metadata", "pointer", ["pointer", "pointer"]),
         metadataIsQuicStream: bind("nw_protocol_metadata_is_quic_stream", "bool", ["pointer"]),
         quicConnectionCopyStreamMetadata: bind("nw_quic_connection_copy_stream_metadata", "pointer", ["pointer"]),

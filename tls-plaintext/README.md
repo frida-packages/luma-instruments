@@ -30,7 +30,13 @@ Network.framework and gets it back: `nw_connection_send`, and the completion
 of every `nw_connection_receive` call. That covers HTTP/1.1, HTTP/2 and
 HTTP/3 from URLSession, and TLS, QUIC and plain TCP or UDP from
 `NWConnection`, `NWConnectionGroup` and `NetworkConnection`, and it leaves
-`libboringssl.dylib` alone, so that nothing is captured twice.
+`libboringssl.dylib` alone, so that nothing is captured twice. Sends made
+through `nw_connection_send_idempotent`, `nw_connection_batch`,
+`nw_connection_group_send_message` and `nw_connection_group_reply` all end up
+in `nw_connection_send`; reads through `nw_connection_receive_multiple` are
+followed message by message, and a connection group's receive handler, set
+before the instrument started or after, sees each message with the QUIC stream
+it came on.
 
 Connections that were already open when the instrument starts are captured
 too, from their next chunk on. It finds them by looking through memory for
@@ -48,7 +54,8 @@ Python's `libssl` when a script first imports `ssl`.
 - **Libraries**: each module with a TLS library in it, how it was found
   (exported calls, a static BoringSSL, or Network.framework), and what was
   hooked in it, or why nothing was. Network.framework's row also says how
-  many connections and reads it found already open.
+  many connections, reads and receiving connection groups it found already
+  open.
 - **Connections**: one row per TLS session, with the server name the client
   asked for (SNI), the peer address, the module whose TLS library carries it,
   the protocol version and the
@@ -151,11 +158,12 @@ Changing a setting takes effect at once, without hooking anything again.
   payloads are captured.
 - **What Network.framework carried before the instrument started.** A
   connection found already open is followed from its next chunk, so HTTP/2
-  frames are followed from wherever that chunk starts, and a QPACK stream
-  whose first bytes went by unseen cannot be told from another.
-- **Network.framework's less common calls**: `nw_connection_send_idempotent`,
-  `nw_connection_receive_multiple`, `nw_connection_batch`, and
-  `NWConnectionGroup`'s messages sent without a connection of their own.
+  frames are followed from wherever that chunk starts, and a QUIC stream
+  whose first bytes went by unseen, such as HTTP/3's control and QPACK
+  streams, cannot be told from another by its type.
+- **`nw_connection_send_reply`**, and a connection group's messages that
+  Network.framework does not carry on a connection of the group's, as with
+  multicast, which has not been tried.
 - **The peer, protocol and cipher with a static BoringSSL.** The functions
   that answer them are not exported, and Dart hands BoringSSL memory buffers
   rather than a socket, so a connection there shows its server name and
@@ -179,7 +187,8 @@ Changing a setting takes effect at once, without hooking anything again.
 
 It has been tried on macOS 27 with URLSession (HTTP/1.1, HTTP/2, HTTP/3 and
 WebSocket), with `NWConnection` over TLS and TCP, `NWConnectionGroup` over
-QUIC and `NetworkConnection`, also on connections opened before it started,
+QUIC with streams and with messages, `NetworkConnection`, and the C calls
+above, also on connections opened before it started,
 with Homebrew's Python and OpenSSL, and with Flutter apps on Apple silicon, in
 release and debug builds. Flutter engines from 2023 to 2026, for macOS on
 arm64 and x86-64 and for Android on arm64 and x86-64, are recognized, but only
