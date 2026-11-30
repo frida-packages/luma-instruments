@@ -181,6 +181,10 @@ since waits for its data from offset 0, however its frames arrive.
 A connection counts as found open when the instrument hooks the library's
 `SSL_new` and saw neither that nor the handshake for the session. Where it
 cannot hook `SSL_new`, as in Flutter's Android engine, no chunk is marked.
+With Network.framework, a connection counts as found open when the search for
+open connections finds it or it carries data during that search, and a QUIC
+stream of it counts as joined unless Network.framework numbered the stream
+after the instrument started.
 
 The stream closes when the TLS library frees the session, or when
 Network.framework frees the connection, or with `NWConnectionGroup` the last

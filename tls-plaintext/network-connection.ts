@@ -6,6 +6,11 @@ export type ConnectionTransport =
     | { kind: "multiplexed"; quic: NativePointer }
     | { kind: "quic-stream"; group: string; streamId: number };
 
+export interface QuicStream {
+    id: number;
+    metadata: NativePointer;
+}
+
 export interface GroupStream {
     group: string;
     streamId: number;
@@ -62,7 +67,7 @@ export class NetworkConnections {
         return transport;
     }
 
-    quicStreamOf(context: NativePointer, quic: NativePointer): number | undefined {
+    quicStreamOf(context: NativePointer, quic: NativePointer): QuicStream | undefined {
         const nw = this.#nw;
         const metadata = nw.contextCopyProtocolMetadata(context, quic);
         if (metadata.isNull()) {
@@ -75,7 +80,7 @@ export class NetworkConnections {
         }
         const id = this.#streamIdOf(stream);
         nw.release(stream);
-        return id;
+        return (id !== undefined) ? { id, metadata: stream } : undefined;
     }
 
     describe(connection: NativePointer): SessionDetails {

@@ -1,8 +1,16 @@
 import type { BlockRuntime } from "./block.js";
 
+export interface FoundStream {
+    id: number;
+    opening: StreamOpening;
+}
+
+export type StreamOpening = "before-send" | "during-send";
+
 interface StreamSend {
     knownStream: number | undefined;
     foundStream: number | undefined;
+    opening: StreamOpening | undefined;
 }
 
 interface FlowStateLayout {
@@ -29,7 +37,9 @@ export class QuicFlowStreams {
     readonly #flowStateVisits = new Map<ThreadId, (state: NativePointer) => void>();
     readonly #mallocSize = new NativeFunction(Module.getGlobalExportByName("malloc_size"), "size_t", ["pointer"]);
     readonly #sends = new Map<ThreadId, StreamSend>();
-    readonly #listener: InvocationListener;
+    readonly #flowStateListener: InvocationListener;
+    readonly #numberedStreams = new Set<string>();
+    #numberingListener: InvocationListener | null;
     #candidate: LayoutCandidate | null = null;
     #layout: FlowStateLayout | null = null;
 
@@ -40,7 +50,7 @@ export class QuicFlowStreams {
             this.#flowStateVisits.get(Process.getCurrentThreadId())!(state);
         }, "void", ["pointer", "pointer"]));
         const streams = this;
-        this.#listener = Interceptor.attach(accessFlowState, {
+        this.#flowStateListener = Interceptor.attach(accessFlowState, {
             onEnter(args) {
                 this.access = { instance: args[0], flow: args[1], caller: this.returnAddress };
             },
@@ -48,21 +58,37 @@ export class QuicFlowStreams {
                 streams.#onFlowStateAccessed(this.access);
             },
         });
+        this.#numberingListener = Interceptor.attach(network.getExportByName("nw_quic_stream_set_id"), {
+            onEnter(args) {
+                streams.#numberedStreams.add(args[0].toString());
+            },
+        });
     }
 
     beginSend(knownStream: number | undefined): void {
-        this.#sends.set(Process.getCurrentThreadId(), { knownStream, foundStream: undefined });
+        this.#sends.set(Process.getCurrentThreadId(), { knownStream, foundStream: undefined, opening: undefined });
     }
 
-    endSend(): number | undefined {
+    endSend(): FoundStream | undefined {
         const thread = Process.getCurrentThreadId();
         const send = this.#sends.get(thread);
         this.#sends.delete(thread);
-        return send?.foundStream;
+        return (send?.foundStream !== undefined) ? { id: send.foundStream, opening: send.opening! } : undefined;
+    }
+
+    isNumberedSinceStart(stream: NativePointer): boolean {
+        return this.#numberedStreams.has(stream.toString());
+    }
+
+    forgetNumbering(): void {
+        this.#numberingListener?.detach();
+        this.#numberingListener = null;
+        this.#numberedStreams.clear();
     }
 
     dispose(): void {
-        this.#listener.detach();
+        this.#flowStateListener.detach();
+        this.forgetNumbering();
     }
 
     #onFlowStateAccessed(access: FlowStateAccess): void {
@@ -74,7 +100,9 @@ export class QuicFlowStreams {
         if (layout === null) {
             this.#learnFrom(access, send);
         } else if (send.knownStream === undefined && isWithin(layout.owner, access.caller)) {
-            send.foundStream ??= this.#streamIdIn(access, layout);
+            const streamId = this.#streamIdIn(access, layout);
+            send.opening ??= (streamId === undefined) ? "during-send" : "before-send";
+            send.foundStream ??= streamId;
         }
     }
 

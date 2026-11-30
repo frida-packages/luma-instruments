@@ -1,18 +1,22 @@
 import { BlockRuntime } from "./block.js";
 import { NetworkObjects, type ExistingConnections, type ReadDelivery } from "./existing-network-connections.js";
 import { NetworkConnections, type ConnectionTransport } from "./network-connection.js";
-import { QuicFlowStreams } from "./quic-flow-streams.js";
+import { QuicFlowStreams, type FoundStream } from "./quic-flow-streams.js";
 import type { Direction, TlsLibrary, TlsTrafficObserver } from "./tls-libraries.js";
 
 interface Route {
     session: NetworkSession;
     channel: number | undefined;
+    history: LaneHistory;
 }
+
+type LaneHistory = "whole" | "joined";
 
 interface NetworkSession {
     key: NativePointer;
     group: string | null;
     members: Map<string, NativePointer>;
+    reportedLanes: Set<string>;
 }
 
 interface DeferredSend {
@@ -20,7 +24,7 @@ interface DeferredSend {
     content: NativePointer;
     context: NativePointer;
     completion: NativePointer;
-    channel: number | undefined;
+    stream: FoundStream | undefined;
     state: "in-flight" | "processed";
 }
 
@@ -62,6 +66,8 @@ export class NetworkFrameworkTap {
     readonly #sessions = new Map<string, NetworkSession>();
     readonly #groups = new Map<string, NetworkSession>();
     readonly #deallocating = new Set<string>();
+    readonly #joinedConnections = new Set<string>();
+    #attachment: "joining" | "joined" = "joining";
 
     constructor(network: Module, observer: TlsTrafficObserver) {
         this.#observer = observer;
@@ -83,6 +89,7 @@ export class NetworkFrameworkTap {
         this.#watchDeallocation();
         const existing = this.#objects.findExisting(object => this.#deallocating.has(object.toString()));
         this.#adopt(existing);
+        this.#attachment = "joined";
         observer.onLibrary({ module: network.name, backend: "Network.framework connections", status: hookedStatus(existing) });
     }
 
@@ -160,7 +167,7 @@ export class NetworkFrameworkTap {
             return null;
         }
         if (completion.equals(this.#idempotentCompletion)) {
-            this.#report(this.#connectionRoute(connection, undefined), "sent", content);
+            this.#report(this.#connectionRoute(connection, undefined, this.#historyOf(connection)), "sent", content);
             return null;
         }
         const block = this.#blocks.copy(completion);
@@ -170,7 +177,7 @@ export class NetworkFrameworkTap {
             content,
             context: this.#connections.retain(context),
             completion: block,
-            channel: undefined,
+            stream: undefined,
             state: "in-flight",
         };
         this.#retainData(content);
@@ -187,7 +194,7 @@ export class NetworkFrameworkTap {
     #onSendReturned(deferred: DeferredSend | null): void {
         const foundStream = this.#quicStreams.endSend();
         if (deferred !== null) {
-            deferred.channel = foundStream;
+            deferred.stream = foundStream;
             this.#blocks.release(deferred.completion);
         }
     }
@@ -217,6 +224,9 @@ export class NetworkFrameworkTap {
     #onDeallocating(object: NativePointer): void {
         const key = object.toString();
         this.#deallocating.add(key);
+        if (this.#joinedConnections.delete(key) && this.#joinedConnections.size === 0) {
+            this.#quicStreams.forgetNumbering();
+        }
         const transport = this.#transports.get(key);
         if (transport?.kind === "multiplexed") {
             this.#connections.release(transport.quic);
@@ -245,6 +255,10 @@ export class NetworkFrameworkTap {
         for (const { handler } of groupHandlers) {
             this.#groupReceiveHandlers.add(handler.toString());
             this.#hookCompletion(handler);
+        }
+        connections.forEach(connection => this.#joinedConnections.add(connection.toString()));
+        if (this.#joinedConnections.size === 0) {
+            this.#quicStreams.forgetNumbering();
         }
         [...connections, ...groups].forEach(object => this.#connections.release(object));
     }
@@ -309,7 +323,7 @@ export class NetworkFrameworkTap {
         if (content.isNull()) {
             return;
         }
-        const route = this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined);
+        const route = this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined, this.#historyOf(connection));
         this.#report(route, "received", content);
     }
 
@@ -319,9 +333,10 @@ export class NetworkFrameworkTap {
             return;
         }
         const stream = this.#connections.groupStreamOf(connection, context);
+        const history = this.#historyOf(connection);
         const route = (stream !== null)
-            ? { session: this.#joinGroup(stream.group, connection), channel: stream.streamId }
-            : this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined);
+            ? { session: this.#joinGroup(stream.group, connection), channel: stream.streamId, history }
+            : this.#routeOf(connection, context) ?? this.#connectionRoute(connection, undefined, history);
         this.#report(route, "received", content);
         this.#connections.release(connection);
     }
@@ -330,7 +345,7 @@ export class NetworkFrameworkTap {
         const queue = this.#deferredSends.get(lane)!;
         while (queue.length !== 0 && queue[0].state === "processed") {
             const send = queue.shift()!;
-            const route = this.#routeOf(send.connection, send.context) ?? this.#connectionRoute(send.connection, send.channel);
+            const route = this.#routeOf(send.connection, send.context) ?? this.#foundStreamRoute(send);
             this.#report(route, "sent", send.content);
             this.#releaseDeferred(send);
         }
@@ -345,12 +360,18 @@ export class NetworkFrameworkTap {
             case undefined:
                 return null;
             case "unmultiplexed":
-                return { session: this.#join(connection), channel: undefined };
-            case "quic-stream":
-                return { session: this.#joinGroup(transport.group, connection), channel: transport.streamId };
+                return this.#connectionRoute(connection, undefined, this.#historyOf(connection));
+            case "quic-stream": {
+                const session = this.#joinGroup(transport.group, connection);
+                return { session, channel: transport.streamId, history: this.#historyOf(connection) };
+            }
             case "multiplexed": {
-                const channel = this.#connections.quicStreamOf(context, transport.quic);
-                return (channel !== undefined) ? { session: this.#join(connection), channel } : null;
+                const stream = this.#connections.quicStreamOf(context, transport.quic);
+                if (stream === undefined) {
+                    return null;
+                }
+                const isOpenedSinceStart = this.#quicStreams.isNumberedSinceStart(stream.metadata);
+                return this.#connectionRoute(connection, stream.id, isOpenedSinceStart ? "whole" : this.#historyOf(connection));
             }
         }
     }
@@ -373,13 +394,35 @@ export class NetworkFrameworkTap {
         const mapped = this.#mapData(content, mapping, mapping.add(Process.pointerSize));
         const length = mapping.add(Process.pointerSize).readU64().toNumber();
         if (length !== 0) {
-            this.#observer.onData(route.session.key, this.#library, direction, mapping.readPointer(), length, route.channel);
+            this.#observer.onData(route.session.key, this.#library, direction, mapping.readPointer(), length, route.channel,
+                this.#laneStartOf(route, direction));
         }
         this.#releaseData(mapped);
     }
 
-    #connectionRoute(connection: NativePointer, channel: number | undefined): Route {
-        return { session: this.#join(connection), channel };
+    #laneStartOf({ session, channel, history }: Route, direction: Direction): CustomInstrumentStreamLaneStart | undefined {
+        const lane = `${direction}/${channel}`;
+        if (session.reportedLanes.has(lane)) {
+            return undefined;
+        }
+        session.reportedLanes.add(lane);
+        return (history === "joined") ? "missed" : undefined;
+    }
+
+    #foundStreamRoute({ connection, stream }: DeferredSend): Route {
+        const joined = this.#historyOf(connection) === "joined" && stream?.opening !== "during-send";
+        return this.#connectionRoute(connection, stream?.id, joined ? "joined" : "whole");
+    }
+
+    #historyOf(connection: NativePointer): LaneHistory {
+        if (this.#attachment === "joining") {
+            this.#joinedConnections.add(connection.toString());
+        }
+        return this.#joinedConnections.has(connection.toString()) ? "joined" : "whole";
+    }
+
+    #connectionRoute(connection: NativePointer, channel: number | undefined, history: LaneHistory): Route {
+        return { session: this.#join(connection), channel, history };
     }
 
     #join(connection: NativePointer): NetworkSession {
@@ -395,7 +438,7 @@ export class NetworkFrameworkTap {
     }
 
     #open(key: NativePointer, group: string | null): NetworkSession {
-        const session: NetworkSession = { key, group, members: new Map() };
+        const session: NetworkSession = { key, group, members: new Map(), reportedLanes: new Set() };
         this.#sessions.set(key.toString(), session);
         if (group !== null) {
             this.#groups.set(group, session);
