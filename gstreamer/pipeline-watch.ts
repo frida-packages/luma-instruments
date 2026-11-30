@@ -4,6 +4,7 @@ import { BinScanner, type BinScanObserver, type CompletedScan, type ScanProgress
 import { GStreamerApi } from "./gstreamer-api.js";
 import { GStreamerLibraryWatch, type LibraryArrival } from "./gstreamer-library.js";
 import type { PipelineTable } from "./pipeline-table.js";
+import { PipelineTraffic } from "./pipeline-traffic.js";
 import type { ScanStatus } from "./scan-status.js";
 import type { Settings } from "./settings.js";
 import { StateChangeHook } from "./state-change-hook.js";
@@ -14,12 +15,14 @@ interface LoadedGStreamer {
     bins: TrackedBins;
     scanner: BinScanner;
     hook: StateChangeHook;
+    traffic: PipelineTraffic;
     classes: Set<string>;
 }
 
 const settleMilliseconds = 250;
 
 export class PipelineWatch implements BinScanObserver {
+    readonly #ctx: CustomInstrumentContext;
     readonly #status: ScanStatus;
     readonly #table: PipelineTable;
     readonly #pages: BinPages;
@@ -32,11 +35,13 @@ export class PipelineWatch implements BinScanObserver {
     #disposed = false;
 
     constructor(
+        ctx: CustomInstrumentContext,
         status: ScanStatus,
         table: PipelineTable,
         pages: BinPages,
         settings: Settings,
     ) {
+        this.#ctx = ctx;
         this.#status = status;
         this.#table = table;
         this.#pages = pages;
@@ -86,6 +91,7 @@ export class PipelineWatch implements BinScanObserver {
         if (this.#gst !== null) {
             this.#gst.scanner.stop();
             this.#gst.hook.dispose();
+            this.#gst.traffic.dispose();
             this.#gst.bins.dispose();
         }
     }
@@ -121,6 +127,7 @@ export class PipelineWatch implements BinScanObserver {
             bins: new TrackedBins(api),
             scanner: new BinScanner(this),
             hook: new StateChangeHook(api, root => this.#onRootChanging(root)),
+            traffic: new PipelineTraffic(this.#ctx, api),
             classes: new Set(),
         };
         this.#startRefreshTimer();
@@ -187,9 +194,10 @@ export class PipelineWatch implements BinScanObserver {
     }
 
     #forgetGone(bin: TrackedBin): void {
-        const { bins } = this.#gst!;
+        const { bins, traffic } = this.#gst!;
         bins.forget(bin);
         if (bins.find(bin.id) === undefined) {
+            traffic.end(bin.id);
             this.#table.removeBin(bin);
             this.#pages.remove(bin);
         }

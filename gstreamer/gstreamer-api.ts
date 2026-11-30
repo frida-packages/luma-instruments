@@ -10,11 +10,22 @@ export interface BinFacts {
 }
 
 const elementStates: ElementState[] = ["void-pending", "null", "ready", "paused", "playing"];
+const miniObjectSize = alignedTo(Process.pointerSize + 12, Process.pointerSize) + 3 * Process.pointerSize
+    + alignedTo(4, Process.pointerSize) + Process.pointerSize;
+const messageSourceOffset = alignedTo(miniObjectSize + 4, 8) + 8;
 const withoutWaiting = 0;
 const exclusive: NativeFunctionOptions = { scheduling: "exclusive" };
 
+export interface StructureText {
+    text: string;
+    fields: [name: string, value: string][];
+}
+
 export class GStreamerApi {
     readonly setStateAddress: NativePointer;
+    readonly busPostAddress: NativePointer;
+    readonly padPeerQueryAddress: NativePointer;
+    readonly padPushEventAddress: NativePointer;
     readonly version: string;
 
     readonly #binGetType: NativeFunction<NativePointer, []>;
@@ -36,12 +47,28 @@ export class GStreamerApi {
     readonly #weakRefGet: NativeFunction<NativePointer, [NativePointer]>;
     readonly #weakRefClear: NativeFunction<void, [NativePointer]>;
     readonly #strlen: NativeFunction<UInt64, [NativePointer]>;
+    readonly #messageTypeGetName: NativeFunction<NativePointer, [number]>;
+    readonly #queryTypeGetName: NativeFunction<NativePointer, [number]>;
+    readonly #eventTypeGetName: NativeFunction<NativePointer, [number]>;
+    readonly #messageGetStructure: NativeFunction<NativePointer, [NativePointer]>;
+    readonly #queryGetStructure: NativeFunction<NativePointer, [NativePointer]>;
+    readonly #eventGetStructure: NativeFunction<NativePointer, [NativePointer]>;
+    readonly #structureToString: NativeFunction<NativePointer, [NativePointer]>;
+    readonly #structureNFields: NativeFunction<number, [NativePointer]>;
+    readonly #structureNthFieldName: NativeFunction<NativePointer, [NativePointer, number]>;
+    readonly #structureGetValue: NativeFunction<NativePointer, [NativePointer, NativePointer]>;
+    readonly #valueSerialize: NativeFunction<NativePointer, [NativePointer]>;
+    readonly #padGetParentElement: NativeFunction<NativePointer, [NativePointer]>;
+    readonly #elementGetBus: NativeFunction<NativePointer, [NativePointer]>;
     #types: { bin: NativePointer; pipeline: NativePointer } | null = null;
 
     constructor(readonly library: Module) {
         const gst = (name: string) => library.getExportByName(name);
         const glib = (name: string) => library.findExportByName(name) ?? Module.getGlobalExportByName(name);
         this.setStateAddress = gst("gst_element_set_state");
+        this.busPostAddress = gst("gst_bus_post");
+        this.padPeerQueryAddress = gst("gst_pad_peer_query");
+        this.padPushEventAddress = gst("gst_pad_push_event");
         this.version = versionOf(new NativeFunction(gst("gst_version"), "void", ["pointer", "pointer", "pointer", "pointer"]));
         this.#binGetType = new NativeFunction(gst("gst_bin_get_type"), "pointer", []);
         this.#pipelineGetType = new NativeFunction(gst("gst_pipeline_get_type"), "pointer", []);
@@ -62,6 +89,19 @@ export class GStreamerApi {
         this.#weakRefGet = new NativeFunction(glib("g_weak_ref_get"), "pointer", ["pointer"], exclusive);
         this.#weakRefClear = new NativeFunction(glib("g_weak_ref_clear"), "void", ["pointer"], exclusive);
         this.#strlen = new NativeFunction(Module.getGlobalExportByName("strlen"), "size_t", ["pointer"]);
+        this.#messageTypeGetName = new NativeFunction(gst("gst_message_type_get_name"), "pointer", ["int"], exclusive);
+        this.#queryTypeGetName = new NativeFunction(gst("gst_query_type_get_name"), "pointer", ["int"], exclusive);
+        this.#eventTypeGetName = new NativeFunction(gst("gst_event_type_get_name"), "pointer", ["int"], exclusive);
+        this.#messageGetStructure = new NativeFunction(gst("gst_message_get_structure"), "pointer", ["pointer"], exclusive);
+        this.#queryGetStructure = new NativeFunction(gst("gst_query_get_structure"), "pointer", ["pointer"], exclusive);
+        this.#eventGetStructure = new NativeFunction(gst("gst_event_get_structure"), "pointer", ["pointer"], exclusive);
+        this.#structureToString = new NativeFunction(gst("gst_structure_to_string"), "pointer", ["pointer"], exclusive);
+        this.#structureNFields = new NativeFunction(gst("gst_structure_n_fields"), "int", ["pointer"], exclusive);
+        this.#structureNthFieldName = new NativeFunction(gst("gst_structure_nth_field_name"), "pointer", ["pointer", "uint"], exclusive);
+        this.#structureGetValue = new NativeFunction(gst("gst_structure_get_value"), "pointer", ["pointer", "pointer"], exclusive);
+        this.#valueSerialize = new NativeFunction(gst("gst_value_serialize"), "pointer", ["pointer"], exclusive);
+        this.#padGetParentElement = new NativeFunction(gst("gst_pad_get_parent_element"), "pointer", ["pointer"], exclusive);
+        this.#elementGetBus = new NativeFunction(gst("gst_element_get_bus"), "pointer", ["pointer"], exclusive);
     }
 
     binClasses(): NativePointer[] {
@@ -106,6 +146,10 @@ export class GStreamerApi {
         return this.#instanceIsA(object, this.#binType) !== 0;
     }
 
+    isPipeline(object: NativePointer): boolean {
+        return this.#instanceIsA(object, this.#pipelineType) !== 0;
+    }
+
     newWeakRef(object: NativePointer): NativePointer {
         const weakRef = this.#malloc0(Process.pointerSize);
         this.#weakRefInit(weakRef, object);
@@ -128,13 +172,64 @@ export class GStreamerApi {
     factsOf(bin: NativePointer): BinFacts {
         const [state, pending] = this.#statesOf(bin);
         return {
-            name: this.#takeString(this.#getName(bin)),
+            name: this.nameOf(bin),
             type: this.#typeNameFromInstance(bin).readUtf8String()!,
-            isPipeline: this.#instanceIsA(bin, this.#pipelineType) !== 0,
+            isPipeline: this.isPipeline(bin),
             state,
             pending,
             elements: this.#elementCountOf(bin),
         };
+    }
+
+    nameOf(object: NativePointer): string {
+        return this.#takeString(this.#getName(object));
+    }
+
+    padPathOf(pad: NativePointer): string {
+        const element = this.#padGetParentElement(pad);
+        if (element.isNull()) {
+            return this.nameOf(pad);
+        }
+        const path = `${this.nameOf(element)}:${this.nameOf(pad)}`;
+        this.unref(element);
+        return path;
+    }
+
+    isBusOf(root: NativePointer, bus: NativePointer): boolean {
+        const own = this.#elementGetBus(root);
+        if (own.isNull()) {
+            return false;
+        }
+        this.unref(own);
+        return own.equals(bus);
+    }
+
+    messageTypeOf(message: NativePointer): string {
+        return this.#messageTypeGetName(message.add(miniObjectSize).readS32()).readUtf8String()!;
+    }
+
+    messageSourceOf(message: NativePointer): NativePointer {
+        return message.add(messageSourceOffset).readPointer();
+    }
+
+    queryTypeOf(query: NativePointer): string {
+        return this.#queryTypeGetName(query.add(miniObjectSize).readS32()).readUtf8String()!;
+    }
+
+    eventTypeOf(event: NativePointer): string {
+        return this.#eventTypeGetName(event.add(miniObjectSize).readS32()).readUtf8String()!;
+    }
+
+    messageStructureOf(message: NativePointer): StructureText | null {
+        return this.#structureText(this.#messageGetStructure(message));
+    }
+
+    queryStructureOf(query: NativePointer): StructureText | null {
+        return this.#structureText(this.#queryGetStructure(query));
+    }
+
+    eventStructureOf(event: NativePointer): StructureText | null {
+        return this.#structureText(this.#eventGetStructure(event));
     }
 
     dotOf(bin: NativePointer, detailFlags: number): ArrayBuffer {
@@ -185,6 +280,20 @@ export class GStreamerApi {
         return count;
     }
 
+    #structureText(structure: NativePointer): StructureText | null {
+        if (structure.isNull()) {
+            return null;
+        }
+        const fields: [string, string][] = [];
+        const count = this.#structureNFields(structure);
+        for (let i = 0; i !== count; i++) {
+            const name = this.#structureNthFieldName(structure, i);
+            const serialized = this.#valueSerialize(this.#structureGetValue(structure, name));
+            fields.push([name.readUtf8String()!, serialized.isNull() ? "(not serializable)" : this.#takeString(serialized)]);
+        }
+        return { text: this.#takeString(this.#structureToString(structure)), fields };
+    }
+
     #takeString(text: NativePointer): string {
         const value = text.readUtf8String()!;
         this.#free(text);
@@ -197,4 +306,8 @@ function versionOf(gstVersion: NativeFunction<void, [NativePointer, NativePointe
     gstVersion(parts, parts.add(4), parts.add(8), parts.add(12));
     const [major, minor, micro, nano] = [0, 4, 8, 12].map(offset => parts.add(offset).readU32());
     return (nano === 0) ? `${major}.${minor}.${micro}` : `${major}.${minor}.${micro}.${nano}`;
+}
+
+function alignedTo(offset: number, alignment: number): number {
+    return Math.ceil(offset / alignment) * alignment;
 }

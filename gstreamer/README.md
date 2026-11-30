@@ -11,7 +11,7 @@ and the way on to each of those.
 The graph is GStreamer's own account of itself. The instrument asks the
 library for the pipeline in Graphviz format, the same text
 `GST_DEBUG_BIN_TO_DOT_FILE` writes, and Luma reads and draws it. It needs
-Luma 4.0.0 or later.
+Luma 5.0.0 or later.
 
 ## How it finds them
 
@@ -29,8 +29,11 @@ two ways:
 - **By their state changes, for what comes later.** Every pipeline is set to
   a state before it does anything, so `gst_element_set_state` is hooked. From
   the element whose state is being set the instrument walks up to the
-  top-level bin and lists it if it is new. This is the only hook; nothing on
-  the path a buffer takes is touched.
+  top-level bin and lists it if it is new.
+
+For the conversations, `gst_bus_post`, `gst_pad_peer_query` and
+`gst_pad_push_event` are hooked too. Nothing on the path a buffer takes is
+touched.
 
 Only top-level bins are listed, since the bins inside them are in their
 graphs. One that is later added to another bin leaves the list, and so does
@@ -52,6 +55,19 @@ is being read.
   page. **Rescan memory**, in the table's header, searches again. It is disabled
   until GStreamer is loaded, and while a search is under way. The table shows up
   to 10 rows and then scrolls.
+- **Conversations**, in Luma's event stream: each pipeline is a stream,
+  headed by its name and `GStreamer`. What is posted on its bus, such as
+  `state-changed`, `error`, `warning`, `eos`, `tag`, `latency` and element
+  messages, are notifications headed by the message's type and the object
+  that posted it. A query one pad asks its peer, such as `caps`, `latency`,
+  `position` or `allocation`, is a request headed by the query's type and the
+  pad, and what the peer answered is a response linked to it. The events a pad
+  pushes to its peer, such as `stream-start`, `caps`, `segment`, `tag`,
+  `flush-start`, `eos`, `latency` and custom events, are notifications. Each
+  card's fields are its structure's fields, and its body the structure as
+  GStreamer writes it. The stream ends when its pipeline is freed. Bins that
+  are not pipelines have no bus and are left out, as is what flows inside a
+  bin while it is being built, before it is in a pipeline.
 - **Bins**, under the instrument in the sidebar: a page per top-level bin,
   named after it, with its type, element count and address beside the name
   and its state as a badge, green while playing and amber while paused or

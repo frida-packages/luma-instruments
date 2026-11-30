@@ -10,7 +10,7 @@ export const instrument: CustomInstrument = {
         const status = new ScanStatus(ctx.widget("scan"));
         const table = new PipelineTable(ctx.widget("pipelines"), status);
         const pages = new BinPages(ctx.children("bin"));
-        const watch = new PipelineWatch(status, table, pages, settings);
+        const watch = new PipelineWatch(ctx, status, table, pages, settings);
         watch.start();
 
         return {

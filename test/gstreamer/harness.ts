@@ -52,6 +52,8 @@ const graphs: SentGraph[] = [];
 const calls: WidgetCall[] = [];
 const pages = new Map<string, CustomInstrumentChildRow>();
 const removedPages: string[] = [];
+const conversations = new Map<string, string[]>();
+const hookedFunctions = ["gst_element_set_state", "gst_bus_post", "gst_pad_peer_query", "gst_pad_push_event"];
 let shownPage: string | null | undefined;
 let disposed = false;
 let scansFinished = 0;
@@ -63,6 +65,17 @@ let failures = 0;
 const ctx = {
     emit(value: unknown) {
         console.log(`emit ${JSON.stringify(value)}`);
+    },
+    openStream({ label }: CustomInstrumentStreamOptions) {
+        const carried = conversations.get(label) ?? [];
+        conversations.set(label, carried);
+        const carry = (direction: string) => (message: CustomInstrumentStreamMessage) => {
+            calls.push({ widget: `stream ${label}`, method: `${direction}Message`, afterDispose: disposed });
+            const replyTo = (message.kind === "response" && message.replyTo !== undefined) ? ` to ${message.replyTo}` : "";
+            carried.push(`${carried.length + 1} ${direction} ${message.kind}${replyTo}: ${message.headline}`);
+            return carried.length;
+        };
+        return { sentMessage: carry("sent"), receivedMessage: carry("received"), close() {} };
     },
     widget(id: string) {
         return new Proxy({}, {
@@ -111,8 +124,7 @@ rpc.exports = {
 
 async function test(out: string): Promise<number> {
     const expectations = JSON.parse(Module.getGlobalExportByName("gstreamer_expectations").readUtf8String()!) as Expectation[];
-    const setState = Module.getGlobalExportByName("gst_element_set_state");
-    const pristine = hexOf(setState.readByteArray(COMPARED_BYTES)!);
+    const pristine = hookedBytes();
 
     const handle = await instrument.create(ctx, configWith("all", 1), {});
     checkRescan(false, "during the first scan");
@@ -131,22 +143,20 @@ async function test(out: string): Promise<number> {
     await checkDetails(handle, out);
     await checkIdle(handle);
     await checkSignal(handle, expectations, out);
+    checkConversations();
 
     await handle.dispose!();
     disposed = true;
     await sleep(AFTER_DISPOSE_MS);
     checkQuietAfterDispose();
-    verify(hexOf(setState.readByteArray(COMPARED_BYTES)!) === pristine,
-        "gst_element_set_state is back to its original bytes",
-        "gst_element_set_state was left changed after dispose");
+    checkHooksRemoved(pristine);
     await checkRestored(expectations);
     console.log(`\n${failures} failures`);
     return failures;
 }
 
 async function explore(out: string, seconds: number): Promise<number> {
-    const setState = Module.getGlobalExportByName("gst_element_set_state");
-    const pristine = hexOf(setState.readByteArray(COMPARED_BYTES)!);
+    const pristine = hookedBytes();
     const handle = await instrument.create(ctx, configWith("all", 1), {});
     await scanFinished(1);
     await sleep(seconds * 1000);
@@ -167,15 +177,21 @@ async function explore(out: string, seconds: number): Promise<number> {
             }
         }
     }
+    for (const [label, carried] of conversations) {
+        console.log(`\n${label}: ${carried.length} messages`);
+        carried.slice(0, 20).forEach(line => console.log(`  ${line}`));
+    }
     await handle.dispose!();
     disposed = true;
     await sleep(AFTER_DISPOSE_MS);
     checkQuietAfterDispose();
-    verify(hexOf(setState.readByteArray(COMPARED_BYTES)!) === pristine,
-        "gst_element_set_state is back to its original bytes",
-        "gst_element_set_state was left changed after dispose");
+    checkHooksRemoved(pristine);
     console.log(`\n${failures} failures`);
     return failures;
+}
+
+function hookedBytes(): string[] {
+    return hookedFunctions.map(name => hexOf(Module.getGlobalExportByName(name).readByteArray(COMPARED_BYTES)!));
 }
 
 function pageHandle(id: string) {
@@ -349,10 +365,31 @@ async function checkSignal(handle: CustomInstrumentHandle, expectations: Expecta
     }
 }
 
+function checkConversations(): void {
+    const late = conversations.get("late-pipeline") ?? [];
+    verify(late.some(line => / received notification: state-changed from /.test(line)),
+        "late-pipeline's conversation carries its bus's state changes",
+        `late-pipeline's conversation: ${late.slice(0, 10).join("; ")}`);
+    verify(late.some(line => / sent notification: (stream-start|caps|segment) event on /.test(line)),
+        "late-pipeline's conversation carries the events its pads pushed",
+        `late-pipeline's conversation: ${late.slice(0, 10).join("; ")}`);
+    const all = [...conversations.values()].flat();
+    const asked = all.find(line => / sent request: .* query from /.test(line));
+    verify(asked !== undefined && all.some(line => / received response to \d+: .* (answered|not answered)$/.test(line)),
+        `a query between pads is a request with its answer linked: ${asked}`,
+        "no query between pads was carried with its answer");
+}
+
 function checkQuietAfterDispose(): void {
     const late = calls.filter(call => call.afterDispose);
     verify(late.length === 0, "no widget call after dispose",
         `widget calls after dispose: ${late.map(call => `${call.widget}.${call.method}`).join(", ")}`);
+}
+
+function checkHooksRemoved(pristine: string[]): void {
+    const changed = hookedFunctions.filter((_name, i) => hookedBytes()[i] !== pristine[i]);
+    verify(changed.length === 0, `${hookedFunctions.join(", ")} are back to their original bytes`,
+        `left changed after dispose: ${changed.join(", ")}`);
 }
 
 async function checkRestored(expectations: Expectation[]): Promise<void> {

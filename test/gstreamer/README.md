@@ -39,8 +39,12 @@ call and keeps the children the instrument adds, and checks that:
 - after `SIGUSR1`, `late-pipeline` is listed as found by a state change and
   has a page, the rows and pages of `app-pipeline` and of `adopted-bin`, which
   now has a parent, are gone, and `spare-bin` was never listed;
-- after `dispose()` no widget call is made and `gst_element_set_state` is back
-  to its original bytes;
+- `late-pipeline`'s conversation carries the state changes on its bus and the
+  events its pads pushed, and a query between pads is carried as a request
+  with its answer linked to it;
+- after `dispose()` no widget call or stream message is made, and
+  `gst_element_set_state`, `gst_bus_post`, `gst_pad_peer_query` and
+  `gst_pad_push_event` are back to their original bytes;
 - created again with the pages of the first instance and one of a bin long
   gone, as Luma restores them, the instrument removes only the gone one once
   its first scan has ended.
@@ -69,7 +73,7 @@ python3 test/gstreamer/run.py /tmp/gstreamer-target /tmp/gstreamer-dots
 
 To look at another process instead, give its pid and how many seconds to wait
 after the scan; every bin found is shown at the default and verbose detail,
-and its graphs saved:
+its graphs saved, and the start of each conversation printed:
 
 ```sh
 gst-launch-1.0 videotestsrc ! tee name=t ! queue ! videoconvert ! fakesink t. ! queue ! fakesink &
