@@ -16,9 +16,9 @@ export class Connection {
     readonly #framedDirections = new Set<Direction>();
     #isWebSocket = false;
 
-    constructor(id: string, session: NativePointer, library: TlsLibrary) {
+    constructor(id: string, session: NativePointer, library: TlsLibrary, details: SessionDetails) {
         this.id = id;
-        this.details = library.describe(session);
+        this.details = details;
         this.#session = session;
         this.#library = library;
     }

@@ -48,7 +48,12 @@ export class TlsTraffic implements TlsTrafficObserver {
             known.refresh();
             return known;
         }
-        const connection = new Connection(String(this.#nextConnectionId++), session, library);
+        const details = library.describe(session);
+        const describedMeanwhile = this.#connections.get(key);
+        if (describedMeanwhile !== undefined) {
+            return describedMeanwhile;
+        }
+        const connection = new Connection(String(this.#nextConnectionId++), session, library, details);
         this.#connections.set(key, connection);
         return connection;
     }
