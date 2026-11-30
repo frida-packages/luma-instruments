@@ -2,6 +2,7 @@ import { ChannelLog } from "./channel-log.js";
 import { ChannelPages } from "./channel-pages.js";
 import { ChannelTable } from "./channel-table.js";
 import { ConsoleCommands } from "./console-commands.js";
+import { Conversations } from "./conversations.js";
 import { FactsTable } from "./facts-table.js";
 import { FilesTable } from "./files-table.js";
 import { offerFile } from "./flutter-files.js";
@@ -22,7 +23,8 @@ export const instrument: CustomInstrument = {
         const messages = new MessageTable(ctx.widget("messages"), true);
         const channels = new ChannelTable(ctx.widget("channels"));
         const pages = new ChannelPages(ctx.children("channel"), log);
-        log.observe(new TrafficView(ctx, settings, log, { messages, channels, pages, status }));
+        log.observe(new TrafficView(log, { messages, channels, pages, status }));
+        log.observe(new Conversations(ctx, settings));
         const inspection = new FlutterInspection(settings, log);
         inspection.observe({
             onFindings(findings) {

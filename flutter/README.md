@@ -10,7 +10,7 @@ plugins for storage, the camera, payments, sign-in, the keychain, and the
 app's own native code. Watching them shows what the app asks of the host and
 what it gets back, often the shortest way into what it does.
 
-It needs Luma 4.0.0 or later, and runs on macOS: desktop Flutter apps, debug,
+It needs Luma 5.0.0 or later, and runs on macOS: desktop Flutter apps, debug,
 profile and release.
 
 ## How it finds the engine and the app
@@ -96,6 +96,15 @@ it.
   of its reply, its size and how long the reply took. Selecting a row decodes
   its message in full in the console, as values to expand. **Clear** empties the
   table.
+- **Conversations**, in Luma's event stream: each channel is a stream,
+  headed by its name and `Flutter`, with Dart's messages as sent and the
+  host's as received. A method call is a request headed by its method, and
+  its result, error or `not implemented` is a response linked to it. A basic
+  message that waits for a reply is a request headed `Message`, with the reply
+  linked to it; one that does not, and what an event channel delivers, are
+  notifications. Each card's body is the decoded value, with the codec as a
+  field, and the detail pane also has the message's number, its size and its
+  bytes as they passed.
 - **Console**: `inspect N`, `packages`, `channels` (the names in the
   snapshot), `strings REGEX` (the snapshot's strings), `libraries [REGEX]`
   (from the VM service), `save FILE`, and `help`.
@@ -115,8 +124,8 @@ narrower, the rows fold and the page scrolls.
   Luma.
 - **Hide channels matching**: a regular expression of channels to leave out
   altogether, off by default; `^flutter/` hides the engine's own.
-- **Add each message and reply to the event stream**, off by default, with
-  its channel, direction, kind, codec and bytes.
+- **Show each channel's messages and replies in Conversations**, on by
+  default.
 - **Ask the Dart VM service**, on by default.
 
 ## What it does not do

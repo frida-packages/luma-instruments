@@ -20,7 +20,7 @@ interface WidgetState {
 const defaultSettings: CustomInstrumentSettingMap = {
     bytesKept: 65536,
     messagesPerSecond: 100,
-    emitMessages: false,
+    showConversations: true,
     askVmService: true,
 };
 
@@ -28,11 +28,18 @@ const widgets = new Map<string, WidgetState>();
 const children = new Map<string, { row: CustomInstrumentChildRow; template: string }>();
 const offers: { name: string; mediaType: string; bytes: Buffer }[] = [];
 const shown: string[] = [];
-let emitted = 0;
+const conversations = new Map<string, string[]>();
 
 const ctx = {
-    emit() {
-        emitted++;
+    openStream({ label }: CustomInstrumentStreamOptions) {
+        const carried: string[] = [];
+        conversations.set(label, carried);
+        const carry = (direction: string) => (message: CustomInstrumentStreamMessage) => {
+            const replyTo = (message.kind === "response" && message.replyTo !== undefined) ? ` to ${message.replyTo}` : "";
+            carried.push(`${carried.length + 1} ${direction} ${message.kind}${replyTo}: ${message.headline}`);
+            return carried.length;
+        };
+        return { sentMessage: carry("sent"), receivedMessage: carry("received"), close() {} };
     },
     widget(id: string) {
         return widgetHandle(id);
@@ -71,7 +78,7 @@ rpc.exports = {
             children: Object.fromEntries(children),
             offers: offers.map(({ name, mediaType, bytes }) => ({ name, mediaType, size: bytes.length })),
             shown,
-            emitted,
+            conversations: Object.fromEntries(conversations),
         };
     },
     async act(widget: string, action: string, item?: string, child?: string) {

@@ -1,7 +1,7 @@
 export class Settings {
     bytesKept!: number;
     messagesPerSecond!: number;
-    emitMessages!: boolean;
+    showConversations!: boolean;
     askVmService!: boolean;
     #hidden: RegExp | null = null;
 
@@ -12,7 +12,7 @@ export class Settings {
     apply({ settings }: CustomInstrumentConfig): void {
         this.bytesKept = settings.bytesKept;
         this.messagesPerSecond = settings.messagesPerSecond;
-        this.emitMessages = settings.emitMessages;
+        this.showConversations = settings.showConversations;
         this.askVmService = settings.askVmService;
         this.#hidden = (settings.hideChannels !== undefined) ? new RegExp(settings.hideChannels) : null;
     }

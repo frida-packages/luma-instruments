@@ -2,6 +2,7 @@ declare interface CustomInstrumentContext {
     emit(value: unknown): void;
     widget<K extends keyof CustomInstrumentWidgetMap>(id: K): CustomInstrumentWidgetMap[K];
     children<T extends keyof CustomInstrumentChildMap>(template: T): CustomInstrumentChildren<T>;
+    openStream(options: CustomInstrumentStreamOptions): CustomInstrumentStream;
 }
 
 declare interface CustomInstrumentChildMap {
@@ -29,6 +30,80 @@ declare interface CustomInstrumentChild<T extends keyof CustomInstrumentChildMap
     update(row: Partial<CustomInstrumentChildRow>): void;
     widget<K extends keyof CustomInstrumentChildMap[T]>(id: K): CustomInstrumentChildMap[T][K];
     remove(): void;
+}
+
+declare interface CustomInstrumentStreamOptions {
+    label: string;
+    details?: unknown;
+    protocol?: CustomInstrumentStreamProtocol | CustomInstrumentMessageProtocol;
+    local?: SocketEndpointAddress | null;
+    remote?: SocketEndpointAddress | null;
+}
+
+declare interface CustomInstrumentMessageProtocol {
+    name: string;
+}
+
+declare interface CustomInstrumentStream {
+    sent(bytes: ArrayBuffer | ArrayBufferView, options?: CustomInstrumentStreamTransfer): void;
+    received(bytes: ArrayBuffer | ArrayBufferView, options?: CustomInstrumentStreamTransfer): void;
+    sentMessage(message: CustomInstrumentStreamMessage): CustomInstrumentStreamMessageId;
+    receivedMessage(message: CustomInstrumentStreamMessage): CustomInstrumentStreamMessageId;
+    close(): void;
+}
+
+declare type CustomInstrumentStreamMessageId = number;
+
+declare type CustomInstrumentStreamMessage =
+    | CustomInstrumentStreamRequest
+    | CustomInstrumentStreamResponse
+    | CustomInstrumentStreamNotification;
+
+declare interface CustomInstrumentStreamRequest extends CustomInstrumentStreamMessageContent {
+    kind: "request";
+}
+
+declare interface CustomInstrumentStreamResponse extends CustomInstrumentStreamMessageContent {
+    kind: "response";
+    replyTo?: CustomInstrumentStreamMessageId;
+}
+
+declare interface CustomInstrumentStreamNotification extends CustomInstrumentStreamMessageContent {
+    kind: "notification";
+}
+
+declare interface CustomInstrumentStreamMessageContent {
+    headline: string;
+    fields?: CustomInstrumentStreamMessageField[];
+    body?: CustomInstrumentStreamMessageBody;
+    channel?: number;
+    details?: unknown;
+}
+
+declare type CustomInstrumentStreamMessageField = [name: string, value: string];
+
+declare type CustomInstrumentStreamMessageBody =
+    | { bytes: ArrayBuffer | ArrayBufferView, placements?: CustomInstrumentPlacement[] }
+    | { value: unknown };
+
+declare interface CustomInstrumentStreamTransfer {
+    details?: unknown;
+    length?: number;
+    placements?: CustomInstrumentPlacement[];
+    framing?: CustomInstrumentPlacement | null;
+    protocol?: CustomInstrumentStreamProtocol;
+    channel?: number;
+    start?: CustomInstrumentStreamLaneStart;
+}
+
+declare type CustomInstrumentStreamProtocol = "http/1.1" | "h2" | "h3" | "websocket";
+
+declare type CustomInstrumentStreamLaneStart = "missed";
+
+declare interface CustomInstrumentPlacement {
+    pattern: string;
+    type: string;
+    offset: number;
 }
 
 declare interface CustomInstrumentCounterWidget {
@@ -229,8 +304,8 @@ declare interface CustomInstrumentSettingMap {
     messagesPerSecond: number;
     /** Hide channels matching */
     hideChannels?: string;
-    /** Add each message and reply to the event stream */
-    emitMessages: boolean;
+    /** Show each channel's messages and replies in Conversations */
+    showConversations: boolean;
     /** Ask the Dart VM service, where one listens, for isolates and libraries */
     askVmService: boolean;
 }

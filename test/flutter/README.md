@@ -72,7 +72,7 @@ python3 test/flutter/run.py $T wait=5 state \
     'act=messages,inspect,5,c2' 'input=channels' 'input=strings luma\.' \
     'input=save NOTICES.Z' state dispose
 python3 test/flutter/run.py $T wait=2 \
-    'configure={"bytesKept":256,"messagesPerSecond":3,"hideChannels":"^luma\\.test/(binary|json)$","emitMessages":true,"askVmService":false}' \
+    'configure={"bytesKept":256,"messagesPerSecond":3,"hideChannels":"^luma\\.test/(binary|json)$","showConversations":false,"askVmService":false}' \
     wait=4 state dispose
 python3 test/flutter/run.py --codecs
 ```
@@ -80,8 +80,8 @@ python3 test/flutter/run.py --codecs
 `act=WIDGET,ACTION[,ITEM[,CHANNEL]]` chooses an action, on a channel's page
 when `CHANNEL` (such as `c2`) is given; `input=[CHANNEL|]TEXT` submits console
 input; `state` prints every widget's rows, items and console output, the
-pages and the files offered. A saved file is printed with its size and
-SHA-256, to compare with the file on disk.
+pages, the files offered and what each conversation carried. A saved file is
+printed with its size and SHA-256, to compare with the file on disk.
 
 What to look for, per build:
 

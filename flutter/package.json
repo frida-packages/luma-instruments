@@ -3,7 +3,7 @@
   "displayName": "Flutter",
   "version": "1.1.0",
   "main": "main.ts",
-  "engines": { "luma": ">=4.1.0" },
+  "engines": { "luma": ">=5.0.0" },
   "luma": {
     "icon": { "kind": "file", "value": "icon.png" },
     "compatibility": { "osIDs": ["macos"], "archs": ["x64", "arm64"] },
@@ -30,9 +30,9 @@
         "enabledByDefault": false
       },
       {
-        "id": "emitMessages",
-        "name": "Add each message and reply to the event stream",
-        "schema": { "kind": "boolean", "default": false },
+        "id": "showConversations",
+        "name": "Show each channel's messages and replies in Conversations",
+        "schema": { "kind": "boolean", "default": true },
         "optional": false,
         "enabledByDefault": true
       },
