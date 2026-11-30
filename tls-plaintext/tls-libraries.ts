@@ -26,7 +26,8 @@ export interface SessionDetails {
     version: string | null;
     cipher: string | null;
     alpn: string | null;
-    peer: string | null;
+    local: SocketEndpointAddress | null;
+    remote: SocketEndpointAddress | null;
     complete: boolean;
 }
 
@@ -259,12 +260,14 @@ function openTlsLibrary(module: Module): TlsLibrary {
         describe(session) {
             const cipher = currentCipher?.(session);
             const negotiated = cipher !== undefined && !cipher.isNull();
+            const handle = socketHandle?.(session) ?? -1;
             return {
                 serverName: stringAt(serverName?.(session, hostNameType)),
                 version: negotiated ? versionName(protocolVersion?.(session)) : null,
                 cipher: negotiated ? stringAt(cipherName?.(cipher)) : null,
                 alpn: selectedAlpn !== null ? alpnProtocol(selectedAlpn, session) : null,
-                peer: peerAddress(socketHandle?.(session)),
+                local: (handle !== -1) ? Socket.localAddress(handle) : null,
+                remote: (handle !== -1) ? Socket.peerAddress(handle) : null,
                 complete: negotiated || currentCipher === null,
             };
         },
@@ -314,18 +317,6 @@ function alpnProtocol(selectedAlpn: AlpnGetter, session: NativePointer): string 
     return byteLength !== 0 ? protocol.readPointer().readUtf8String(byteLength) : null;
 }
 
-function peerAddress(handle: number | undefined): string | null {
-    if (handle === undefined || handle < 0) {
-        return null;
-    }
-    const address = Socket.peerAddress(handle);
-    if (address === null || !("ip" in address)) {
-        return null;
-    }
-    const ip = address.ip.replace(/^::ffff:/, "");
-    return ip.includes(":") ? `[${ip}]:${address.port}` : `${ip}:${address.port}`;
-}
-
 const staticBackend = "Static BoringSSL, found by its error reports";
 
 function placedStatus(entryPoints: BoringSslEntryPoints): string {
@@ -348,7 +339,8 @@ function staticBoringSslLibrary(module: Module, serverNames: Map<string, string>
                 version: null,
                 cipher: null,
                 alpn: null,
-                peer: null,
+                local: null,
+                remote: null,
                 complete: true,
             };
         },

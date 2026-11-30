@@ -2,7 +2,7 @@ declare interface CustomInstrumentContext {
     emit(value: unknown): void;
     widget<K extends keyof CustomInstrumentWidgetMap>(id: K): CustomInstrumentWidgetMap[K];
     children<T extends keyof CustomInstrumentChildMap>(template: T): CustomInstrumentChildren<T>;
-    openStream(options: { label: string; details?: unknown; protocol?: CustomInstrumentStreamProtocol }): CustomInstrumentStream;
+    openStream(options: CustomInstrumentStreamOptions): CustomInstrumentStream;
 }
 
 declare interface CustomInstrumentChildMap {
@@ -30,6 +30,14 @@ declare interface CustomInstrumentChild<T extends keyof CustomInstrumentChildMap
     update(row: Partial<CustomInstrumentChildRow>): void;
     widget<K extends keyof CustomInstrumentChildMap[T]>(id: K): CustomInstrumentChildMap[T][K];
     remove(): void;
+}
+
+declare interface CustomInstrumentStreamOptions {
+    label: string;
+    details?: unknown;
+    protocol?: CustomInstrumentStreamProtocol;
+    local?: SocketEndpointAddress | null;
+    remote?: SocketEndpointAddress | null;
 }
 
 declare interface CustomInstrumentStream {

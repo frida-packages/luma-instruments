@@ -64,10 +64,13 @@ export class PayloadCapture {
     }
 
     #open(connection: Connection): CustomInstrumentStream {
+        const { local, remote } = connection.details;
         const stream = this.#ctx.openStream({
             label: streamLabel(connection),
             details: sessionFields(connection),
             protocol: connection.declaredProtocol,
+            local,
+            remote,
         });
         this.#streams.set(connection, stream);
         return stream;
@@ -79,8 +82,8 @@ function streamLabel(connection: Connection): string {
 }
 
 function sessionFields(connection: Connection): { [field: string]: string } | undefined {
-    const { serverName, peer, version, alpn, cipher } = connection.details;
-    const fields = { peer: (serverName !== null) ? peer : null, protocol: version, alpn, cipher };
+    const { serverName, version, alpn, cipher } = connection.details;
+    const fields = { peer: (serverName !== null) ? connection.peer : null, protocol: version, alpn, cipher };
     const known = Object.entries(fields).filter((field): field is [string, string] => field[1] !== null);
     return (known.length !== 0) ? Object.fromEntries(known) : undefined;
 }

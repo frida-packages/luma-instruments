@@ -56,7 +56,8 @@ server name, the peer address when there is none, or else the module and a
 session number. The stream opens with the connection's first captured chunk,
 by when the handshake is done, and carries what is known of the session: the
 `peer` when the name is a server name, the `protocol`, the `alpn` and the
-`cipher`. A chunk is sent or received, and Luma shows it as text or a hex dump,
+`cipher`, and gives Luma its local and remote addresses where the library
+says which socket it uses. A chunk is sent or received, and Luma shows it as text or a hex dump,
 which it can decode with a pattern. Where the instrument recognizes the
 framing, it tells Luma which frame type the chunks in each direction are made
 of and where the first frame starts, and Luma follows the frames from there:

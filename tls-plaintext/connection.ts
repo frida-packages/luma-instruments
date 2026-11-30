@@ -28,7 +28,12 @@ export class Connection {
     }
 
     get label(): string {
-        return this.details.serverName ?? this.details.peer ?? "";
+        return this.details.serverName ?? this.peer ?? "";
+    }
+
+    get peer(): string | null {
+        const { remote } = this.details;
+        return (remote !== null) ? endpointText(remote) : null;
     }
 
     refresh(): void {
@@ -90,4 +95,12 @@ export class Connection {
         this.#isWebSocket = true;
         return { framing: webSocketFraming(webSocketStart), protocol: "websocket" };
     }
+}
+
+function endpointText(endpoint: SocketEndpointAddress): string {
+    if ("path" in endpoint) {
+        return endpoint.path;
+    }
+    const ip = endpoint.ip.replace(/^::ffff:/, "");
+    return ip.includes(":") ? `[${ip}]:${endpoint.port}` : `${ip}:${endpoint.port}`;
 }

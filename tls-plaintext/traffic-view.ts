@@ -116,10 +116,10 @@ function continuesRun(run: PayloadRun, connection: Connection, direction: Direct
 }
 
 function connectionCells(connection: Connection) {
-    const { serverName, peer, cipher } = connection.details;
+    const { serverName, cipher } = connection.details;
     return {
         host: serverName ?? missing,
-        peer: peer ?? missing,
+        peer: connection.peer ?? missing,
         library: connection.libraryName,
         protocol: protocolSummary(connection),
         cipher: cipher ?? missing,

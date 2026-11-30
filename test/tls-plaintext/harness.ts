@@ -10,9 +10,10 @@ const defaultSettings: CustomInstrumentSettingMap = {
 };
 
 const ctx = {
-    openStream({ label, details, protocol }: { label: string; details?: unknown; protocol?: CustomInstrumentStreamProtocol }) {
+    openStream({ label, details, protocol, local, remote }: CustomInstrumentStreamOptions) {
         const declared = (protocol !== undefined) ? ` as ${protocol}` : "";
-        console.log(`openStream ${render(label)}${declared}${details !== undefined ? ` ${render(details)}` : ""}`);
+        const endpoints = ` from ${render(local ?? null)} to ${render(remote ?? null)}`;
+        console.log(`openStream ${render(label)}${declared}${endpoints}${details !== undefined ? ` ${render(details)}` : ""}`);
         const transfer = (direction: "sent" | "received") => (bytes: ArrayBuffer, options: CustomInstrumentStreamTransfer = {}) => {
             const shown = Object.entries(options).filter(([, value]) => value !== undefined);
             const rendered = (shown.length !== 0) ? `, ${render(Object.fromEntries(shown))}` : "";
