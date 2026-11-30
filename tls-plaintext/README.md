@@ -213,8 +213,10 @@ Changing a setting takes effect at once, without hooking anything again.
   are still decoded.
 - **A static BoringSSL in 32-bit code**, or in a binary that does not list
   where its functions start (Mach-O function starts, ELF `.eh_frame_hdr`).
-- **Chromium and Electron.** Their BoringSSL is static too, but it runs in
-  the network service, a helper process of its own, and has not been tried.
+- **Chromium and Electron on desktop systems.** Their BoringSSL is static too,
+  but it runs in the network service, a helper process of its own, and has
+  not been tried. On Android, WebView and Cronet run it in the app's own
+  process.
 - **Other TLS libraries that do not export these calls**: a static OpenSSL
   or LibreSSL with its symbols hidden, and libraries with an API of their
   own, such as GnuTLS, NSS, rustls, Go's `crypto/tls` and Apple's
@@ -231,6 +233,11 @@ above, also on connections opened before it started, attached in the middle
 of an HTTP/2 download,
 with Homebrew's Python and OpenSSL, and with Flutter apps on Apple silicon, in
 release and debug builds. Flutter engines from 2023 to 2026, for macOS on
-arm64 and x86-64 and for Android on arm64 and x86-64, are recognized, but only
-macOS on arm64 has been tried live. iOS, Linux and Android have not been
-tried.
+arm64 and x86-64 and for Android on arm64 and x86-64, are recognized.
+
+On Android 16 on arm64, it has been tried with `HttpsURLConnection` and OkHttp
+over Conscrypt (HTTP/1.1 and HTTP/2), with WebView 157 (HTTP/1.1, HTTP/2 and
+HTTP/3), with Cronet 143 (HTTP/2 and HTTP/3) and with a Flutter app from the
+Play Store, both spawned and attached, also on connections opened before it
+started. Chrome 158 and Play services' Cronet 158 are recognized, but have not
+been tried live. iOS and Linux have not been tried.
