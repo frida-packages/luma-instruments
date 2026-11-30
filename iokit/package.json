@@ -1,7 +1,7 @@
 {
   "name": "iokit",
   "displayName": "IOKit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "main": "main.ts",
   "engines": { "luma": ">=5.0.0" },
   "luma": {
