@@ -2,12 +2,13 @@
 
 import { instrument } from "../../xpc-spy/main.js";
 
-let emitted = 0;
+let carried = 0;
 let widgetCalls = 0;
 
 const ctx = {
-    emit() {
-        emitted++;
+    openStream() {
+        const carry = () => ++carried;
+        return { sentMessage: carry, receivedMessage: carry, close() {} };
     },
     widget() {
         return new Proxy({}, { get: () => () => widgetCalls++ });
@@ -20,11 +21,11 @@ const restored = { services: { rows: [] } } as unknown as CustomInstrumentRestor
 const handle = await instrument.create(ctx, config, restored);
 
 const report = setInterval(() => {
-    console.log(`emitted ${emitted}, widget calls ${widgetCalls}`);
+    console.log(`carried ${carried}, widget calls ${widgetCalls}`);
 }, 2000);
 
 setTimeout(() => {
     clearInterval(report);
     handle.dispose!();
-    console.log(`disposed after ${emitted} events`);
+    console.log(`disposed after ${carried} messages`);
 }, 12000);

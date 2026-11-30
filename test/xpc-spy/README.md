@@ -17,18 +17,18 @@ connections and the NSXPC listener's peer receive is seen only if the
 instrument found them when it started.
 
 `harness.ts` loads the instrument into it with a fake `ctx` that prints how
-long creating the instrument took and every event and widget call, the first
-of which says how many connections and requests awaiting a reply it found. It
-shows message 3, chooses **Clear** on both widgets after 5 seconds and asks
-for message 3 again, which must then be refused, changes the settings halfway
-through, down to one message shown per second, so that the rest of each tick
-is only counted and the console says how many, and disposes the instrument
-after 16 seconds. `stress.ts` counts
-events instead of printing them, for a target started with a burst size.
-`restart.ts` creates the instrument, disposes it after 4 seconds and creates
-it again in the same script, as Luma does when an instrument is loaded again,
-and prints how long each creation took, what each found, and how many events
-each run emitted, which must be none after the run was disposed.
+long creating the instrument took and every stream message and widget call,
+the first of which says how many connections and requests awaiting a reply it
+found. It shows message 3, chooses **Clear** on both widgets after 5 seconds
+and asks for message 3 again, which must then be refused, changes the
+settings halfway through, down to one message shown per second, so that the
+rest of each tick is only counted and the console says how many, and disposes
+the instrument after 16 seconds. `stress.ts` counts stream messages instead
+of printing them, for a target started with a burst size. `restart.ts`
+creates the instrument, disposes it after 4 seconds and creates it again in
+the same script, as Luma does when an instrument is loaded again, and prints
+how long each creation took, what each found, and how many messages each run
+carried, which must be none after the run was disposed.
 
 `probe.ts` has the instrument learn libxpc's layout and checks that the
 connections and the request it made to learn it are gone afterwards: no

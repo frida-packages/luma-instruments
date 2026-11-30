@@ -37,24 +37,43 @@ add up, or when it cannot stop the process at such a point in time, it says
 why there instead, and watches only the connections set up from then on.
 Existing connections are looked for only in arm64 processes.
 
-Each message becomes an event in Luma's event stream:
+Each connection is a stream in Luma's event stream, which **Conversations**
+shows as a column of cards headed by the service and `XPC`:
+`xpc_connection_get_name`, or `(anonymous)` for connections made from an
+endpoint or an anonymous listener. A peer connection that a listener accepted
+is a stream of its own, headed by the listener's service. A stream ends when
+its connection is invalidated; at most 256 are kept open, and the one that
+has gone longest without a message is ended to make room for another.
+
+Requests are request cards, and a reply is a response card linked to the
+request it answers, or to none when the request was made before the
+instrument started. Messages, errors and new peer connections are
+notifications. Each card is headed by:
+
+- for NSXPC requests and their replies, the method invoked;
+- for an error, its description, such as `Error: Connection invalid`;
+- for a new peer connection, the peer's pid;
+- for any other reply, the heading of the request it answers;
+- otherwise, the message's first key with a string, number or boolean value.
+
+Its fields are the message's top-level keys, each with a summary of its
+value, and its body is the whole message, as a value you can expand in the
+detail pane. The detail pane also shows:
 
 | Field | Meaning |
 | --- | --- |
-| `direction` | `sent` or `received` |
+| `seq` | A number that orders the messages, as in **Recent messages** |
 | `kind` | `message`, `request`, `reply`, `error` or `peer` |
-| `service` | `xpc_connection_get_name`, or `(anonymous)` for connections made from an endpoint or an anonymous listener |
 | `pid` | The peer's pid, once the connection has one |
-| `seq` | A number that orders the messages; replies carry `inReplyTo` and `latencyMs` |
-| `selector` | For NSXPC requests and their replies, the method invoked |
-| `message` | The message as a value you can expand |
+| `latencyMs` | For a reply, how long after its request it arrived |
 | `backtrace` | Where it was sent from, when backtraces are switched on |
 
-In `message`, dictionaries become objects, arrays become arrays, and strings,
-integers, booleans, doubles and null keep their type. Integers too large for
-a JavaScript number stay 64-bit. Dates become dates, UUIDs become strings and
-data becomes bytes. File descriptors, shared memory, endpoints and the other
-types that carry no plain value show their type name, such as `<fd>`.
+In a message's body, dictionaries become objects, arrays become arrays, and
+strings, integers, booleans, doubles and null keep their type. Integers too
+large for a JavaScript number stay 64-bit. Dates become dates, UUIDs become
+strings and data becomes bytes. File descriptors, shared memory, endpoints and
+the other types that carry no plain value show their type name, such as
+`<fd>`.
 
 NSXPC carries each invocation as an encoded blob under `root`. The instrument
 reads the selector from the start of that blob and leaves the blob itself as
@@ -84,8 +103,8 @@ shown, and a line says how many there were.
 - **Bytes kept per data value**: data longer than this keeps only its start,
   and is shown with its full length.
 - **Messages shown per second**: the most messages converted, added to the
-  console and to the event stream in a second, 100 by default. Those over it
-  are still counted, in their service's row, but not shown, so a chatty
+  console and to their conversations in a second, 100 by default. Those over
+  it are still counted, in their service's row, but not shown, so a chatty
   process does not flood Luma.
 
 Changing a setting takes effect at once, without removing the hooks.

@@ -10,11 +10,22 @@ const initialConfig: CustomInstrumentConfig = { settings: { backtraces: false, d
 const narrowedConfig: CustomInstrumentConfig = { settings: { services: "^com\\.apple\\.", backtraces: true, dataLimit: 8, messagesPerSecond: 1 } };
 
 const ctx = {
-    emit(value: unknown) {
-        console.log("emit", printable(value));
-        if (hasContainerBelow(LUMA_VALUE_DEPTH, value, 0)) {
-            console.log("emit exceeds the depth Luma shows");
-        }
+    openStream(options: CustomInstrumentStreamOptions) {
+        console.log("openStream", printable(options));
+        let lastMessage = 0;
+        const carry = (direction: string) => (message: CustomInstrumentStreamMessage) => {
+            console.log(`${options.label}.${direction}Message`, printable(message));
+            const body = message.body;
+            if (body !== undefined && "value" in body && hasContainerBelow(LUMA_VALUE_DEPTH, body.value, 0)) {
+                console.log("message body exceeds the depth Luma shows");
+            }
+            return ++lastMessage;
+        };
+        return {
+            sentMessage: carry("sent"),
+            receivedMessage: carry("received"),
+            close: () => console.log(`${options.label}.close()`),
+        };
     },
     widget(id: string) {
         return new Proxy({}, {

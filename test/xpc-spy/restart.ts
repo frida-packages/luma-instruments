@@ -9,7 +9,7 @@ const SETTLE_MS = 1000;
 const config: CustomInstrumentConfig = { settings: { backtraces: false, dataLimit: 64, messagesPerSecond: 100 } };
 const restored = { services: { rows: [] } } as unknown as CustomInstrumentRestoredState;
 
-const emitted = Array.from({ length: RUNS }, () => 0);
+const carried = Array.from({ length: RUNS }, () => 0);
 let current = 0;
 let afterDispose = 0;
 
@@ -26,17 +26,21 @@ async function exercise(): Promise<void> {
         current = -1;
     }
     await sleep(SETTLE_MS);
-    console.log(`events per run: ${emitted.join(", ")}; events after their run was disposed: ${afterDispose}`);
+    console.log(`messages per run: ${carried.join(", ")}; messages after their run was disposed: ${afterDispose}`);
 }
 
 function contextFor(run: number): CustomInstrumentContext {
     return {
-        emit() {
-            if (run === current) {
-                emitted[run]++;
-            } else {
-                afterDispose++;
-            }
+        openStream() {
+            const carry = () => {
+                if (run === current) {
+                    carried[run]++;
+                } else {
+                    afterDispose++;
+                }
+                return 0;
+            };
+            return { sentMessage: carry, receivedMessage: carry, close() {} };
         },
         widget(id: string) {
             return new Proxy({}, {

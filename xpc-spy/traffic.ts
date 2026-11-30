@@ -11,6 +11,7 @@ export interface Capture {
     direction: Direction;
     kind: Kind;
     service: string;
+    connection: NativePointer;
     pid: number;
     object: NativePointer;
     time: number;
@@ -31,7 +32,13 @@ export interface CapturePolicy {
 interface OutstandingRequest {
     seq: number;
     service: string;
+    connection: NativePointer;
     issuedAt: number;
+}
+
+interface HandledConnection {
+    service: string;
+    connection: NativePointer;
 }
 
 type UndeliveredCapture = Omit<Capture, "seq">;
@@ -48,7 +55,7 @@ export class XpcTap {
     readonly #sink: (capture: Capture) => void;
     readonly #listeners: InvocationListener[] = [];
     readonly #hookedInvokes = new Set<string>();
-    readonly #handlerServices = new Map<string, string>();
+    readonly #handlerConnections = new Map<string, HandledConnection>();
     readonly #peerServices = new Map<string, string>();
     readonly #pendingReplies = new Map<string, OutstandingRequest>();
     #nextSeq = 1;
@@ -119,12 +126,12 @@ export class XpcTap {
         if (!this.#policy.wants(service)) {
             return null;
         }
-        const capture = this.#capture("sent", kind, service, xpc.connectionGetPid(connection), message);
+        const capture = this.#capture("sent", kind, service, connection, xpc.connectionGetPid(connection), message);
         if (this.#policy.backtraces) {
             capture.backtrace = Thread.backtrace(context, Backtracer.ACCURATE);
         }
         const { seq } = this.#deliver(capture);
-        return (kind === "request") ? { seq, service, issuedAt: uptimeNanoseconds(CLOCK_UPTIME_RAW).toNumber() } : null;
+        return (kind === "request") ? { seq, service, connection, issuedAt: uptimeNanoseconds(CLOCK_UPTIME_RAW).toNumber() } : null;
     }
 
     #watchAsyncRequest(args: InvocationArguments, context: CpuContext): NativePointer | null {
@@ -142,7 +149,7 @@ export class XpcTap {
     #recordReply(request: OutstandingRequest, connection: NativePointer, reply: NativePointer): void {
         const kind = isOfType(reply, xpcTypes.error) ? "error" : "reply";
         const pid = connection.isNull() ? 0 : xpc.connectionGetPid(connection);
-        const capture = this.#capture("received", kind, request.service, pid, reply);
+        const capture = this.#capture("received", kind, request.service, request.connection, pid, reply);
         capture.reply = { to: request.seq, latencyMs: (uptimeNanoseconds(CLOCK_UPTIME_RAW).toNumber() - request.issuedAt) / 1e6 };
         this.#deliver(capture);
     }
@@ -150,7 +157,7 @@ export class XpcTap {
     #adoptEventHandler(args: InvocationArguments): NativePointer {
         const handler = blocks.copy(args[1]);
         args[1] = handler;
-        remember(this.#handlerServices, handler.toString(), this.#serviceOf(args[0]));
+        remember(this.#handlerConnections, handler.toString(), { service: this.#serviceOf(args[0]), connection: args[0] });
         this.#hookHandler(blocks.invokeOf(handler), "event");
         return handler;
     }
@@ -162,7 +169,7 @@ export class XpcTap {
                 remember(this.#peerServices, connection.toString(), service);
             }
             if (eventHandler !== null) {
-                remember(this.#handlerServices, eventHandler.block.toString(), service);
+                remember(this.#handlerConnections, eventHandler.block.toString(), { service, connection });
                 this.#hookHandler(eventHandler.invoke, "event");
             }
         }
@@ -194,24 +201,28 @@ export class XpcTap {
             this.#recordReply(request, remoteConnectionOf(object), object);
             return;
         }
-        const service = this.#handlerServices.get(key);
-        if (service !== undefined) {
-            this.#recordEvent(service, object);
+        const handled = this.#handlerConnections.get(key);
+        if (handled !== undefined) {
+            this.#recordEvent(handled, object);
             return;
         }
         this.#recordDeliveryToUnseenHandler(object, role);
     }
 
-    #recordEvent(handlerService: string, event: NativePointer): void {
+    #recordEvent(handled: HandledConnection, event: NativePointer): void {
         if (isOfType(event, xpcTypes.connection)) {
-            remember(this.#peerServices, event.toString(), handlerService);
-            this.#recordReceived("peer", handlerService, xpc.connectionGetPid(event), event);
+            remember(this.#peerServices, event.toString(), handled.service);
+            this.#recordReceived("peer", handled.service, event, xpc.connectionGetPid(event), event);
         } else if (isOfType(event, xpcTypes.error)) {
-            this.#recordReceived("error", handlerService, 0, event);
+            this.#recordReceived("error", handled.service, handled.connection, 0, event);
         } else {
             const remote = remoteConnectionOf(event);
-            const service = remote.isNull() ? handlerService : connectionName(remote) ?? handlerService;
-            this.#recordReceived("message", service, remote.isNull() ? 0 : xpc.connectionGetPid(remote), event);
+            if (remote.isNull()) {
+                this.#recordReceived("message", handled.service, handled.connection, 0, event);
+            } else {
+                const service = connectionName(remote) ?? handled.service;
+                this.#recordReceived("message", service, remote, xpc.connectionGetPid(remote), event);
+            }
         }
     }
 
@@ -220,20 +231,28 @@ export class XpcTap {
         if (remote.isNull()) {
             return;
         }
-        this.#recordReceived((role === "reply") ? "reply" : "message", this.#serviceOf(remote), xpc.connectionGetPid(remote), object);
+        this.#recordReceived((role === "reply") ? "reply" : "message", this.#serviceOf(remote), remote, xpc.connectionGetPid(remote), object);
     }
 
-    #recordReceived(kind: Kind, service: string, pid: number, object: NativePointer): void {
+    #recordReceived(kind: Kind, service: string, connection: NativePointer, pid: number, object: NativePointer): void {
         if (this.#policy.wants(service)) {
-            this.#deliver(this.#capture("received", kind, service, pid, object));
+            this.#deliver(this.#capture("received", kind, service, connection, pid, object));
         }
     }
 
-    #capture(direction: Direction, kind: Kind, service: string, pid: number, object: NativePointer): UndeliveredCapture {
+    #capture(
+        direction: Direction,
+        kind: Kind,
+        service: string,
+        connection: NativePointer,
+        pid: number,
+        object: NativePointer,
+    ): UndeliveredCapture {
         return {
             direction,
             kind,
             service,
+            connection,
             pid,
             object: xpc.retain(object),
             time: Date.now(),
@@ -263,7 +282,7 @@ function remoteConnectionOf(object: NativePointer): NativePointer {
     return isOfType(object, xpcTypes.dictionary) ? xpc.dictionaryGetRemoteConnection(object) : NULL;
 }
 
-function remember(map: Map<string, string>, key: string, value: string): void {
+function remember<T>(map: Map<string, T>, key: string, value: T): void {
     map.delete(key);
     map.set(key, value);
     if (map.size > REMEMBERED_CONNECTIONS) {

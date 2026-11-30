@@ -1,3 +1,4 @@
+import { Conversations } from "./conversations.js";
 import { invokedSelector } from "./nsxpc.js";
 import { RateWindow } from "./rate-window.js";
 import type { ServiceBoard } from "./services.js";
@@ -30,6 +31,7 @@ export class Recorder {
     readonly #ctx: CustomInstrumentContext;
     readonly #settings: Settings;
     readonly #services: ServiceBoard;
+    readonly #conversations: Conversations;
     #queue: Capture[] = [];
     #flushTimer: ReturnType<typeof setTimeout> | null = null;
     #reportTimer: ReturnType<typeof setTimeout> | null = null;
@@ -45,6 +47,7 @@ export class Recorder {
         this.#ctx = ctx;
         this.#settings = settings;
         this.#services = services;
+        this.#conversations = new Conversations(ctx);
         this.#rate = new RateWindow(() => settings.messagesPerSecond);
     }
 
@@ -98,7 +101,7 @@ export class Recorder {
     #show(capture: Capture): void {
         const event = this.#eventFrom(capture);
 
-        this.#ctx.emit(event);
+        this.#conversations.carry(capture, event);
 
         const gist = event.selector ?? summarize(event.message, GIST_LENGTH);
         const clock = clockTime(capture.time);
@@ -111,6 +114,7 @@ export class Recorder {
         if (capture.reply !== undefined) {
             this.#requestSelectors.delete(capture.reply.to);
         }
+        this.#conversations.skip(capture);
         this.#services.count(capture, clockTime(capture.time));
     }
 
