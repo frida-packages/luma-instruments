@@ -2,9 +2,10 @@ import type { CodeArchitecture, FunctionExtent } from "./executable-image.js";
 
 export interface MachineCode {
     findCallsPassing(code: MemoryRange[], address: NativePointer): PassingCall[];
-    calls(caller: FunctionExtent, callee: NativePointer): boolean;
+    callees(caller: FunctionExtent): NativePointer[];
     findCallsTo(code: MemoryRange[], callee: NativePointer): NativePointer[];
     passesOwnArguments(caller: FunctionExtent, site: NativePointer, count: number): boolean;
+    findCallTargets(code: MemoryRange[]): NativePointer[];
 }
 
 export interface PassingCall {
@@ -49,10 +50,11 @@ const arm64: MachineCode = {
         return found;
     },
 
-    calls(caller, callee) {
+    callees(caller) {
         const words = new Uint32Array(caller.start.readByteArray(byteDistance(caller.start, caller.end) & ~3)!);
-        return words.some((word, i) => (isArm64BranchWithLink(word) || isArm64Branch(word))
-            && arm64BranchTarget(caller.start.add(i * 4), word).equals(callee));
+        return [...words].flatMap((word, i) => (isArm64BranchWithLink(word) || isArm64Branch(word))
+            ? [arm64BranchTarget(caller.start.add(i * 4), word)]
+            : []).filter(target => !isWithin(caller, target));
     },
 
     findCallsTo(code, callee) {
@@ -63,7 +65,16 @@ const arm64: MachineCode = {
         const words = new Uint32Array(caller.start.readByteArray(byteDistance(caller.start, site))!);
         return words.every(word => isArm64Prologue(word, count));
     },
+
+    findCallTargets(code) {
+        return code.flatMap(range => Memory.scanSync(range.base, range.size, arm64BranchWithLinkPattern))
+            .map(match => match.address)
+            .filter(site => (site.toUInt32() & 3) === 0)
+            .map(site => arm64BranchTarget(site, site.readU32()));
+    },
 };
+
+const arm64BranchWithLinkPattern = wordPattern(0x94000000, 0xfc000000);
 
 interface AddressLoad {
     address: NativePointer;
@@ -224,17 +235,17 @@ const x64: MachineCode = {
         return found;
     },
 
-    calls(caller, callee) {
+    callees(caller) {
         const size = byteDistance(caller.start, caller.end);
         const bytes = new Uint8Array(caller.start.readByteArray(size)!);
         const view = new DataView(bytes.buffer);
+        const targets: NativePointer[] = [];
         for (let i = 0; i + x64CallLength <= size; i++) {
-            if ((bytes[i] === 0xe8 || bytes[i] === 0xe9)
-                && offsetBy(caller.start.add(i + x64CallLength), view.getInt32(i + 1, true)).equals(callee)) {
-                return true;
+            if (bytes[i] === 0xe8 || bytes[i] === 0xe9) {
+                targets.push(offsetBy(caller.start.add(i + x64CallLength), view.getInt32(i + 1, true)));
             }
         }
-        return false;
+        return targets.filter(target => !isWithin(caller, target));
     },
 
     findCallsTo(code, callee) {
@@ -251,6 +262,12 @@ const x64: MachineCode = {
             cursor = cursor.add(length);
         }
         return cursor.equals(site);
+    },
+
+    findCallTargets(code) {
+        return code.flatMap(range => Memory.scanSync(range.base, range.size, "e8")
+            .map(({ address }) => offsetBy(address.add(x64CallLength), address.add(1).readS32()))
+            .filter(target => code.some(r => target.compare(r.base) >= 0 && target.compare(r.base.add(r.size)) < 0)));
     },
 };
 
@@ -396,6 +413,10 @@ function scanRelativeWindows(range: MemoryRange, windowSize: number, patternsFor
         }
     }
     return matches;
+}
+
+function isWithin(extent: FunctionExtent, address: NativePointer): boolean {
+    return address.compare(extent.start) >= 0 && address.compare(extent.end) < 0;
 }
 
 function wordPattern(value: number, mask: number): string {

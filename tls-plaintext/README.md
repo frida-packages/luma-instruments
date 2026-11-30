@@ -20,7 +20,11 @@ reports by function, and tells `SSL_read`, `SSL_write`, `SSL_do_handshake`,
 and by which of them calls which. Where `SSL_read` is left calling `SSL_peek`,
 as in Chromium, it reports no errors of its own, so it is found as the one
 caller of `SSL_peek` that passes its own arguments on, and what Chromium only
-peeks at is not captured twice. When any of this is not clear, such as two
+peeks at is not captured twice. Where `SSL_peek` is whole beside it, as in
+Cronet, `SSL_read` is the one that calls all that `SSL_peek` calls and more.
+Where the binary's list of where its functions start leaves most of them out,
+as Cronet's `.eh_frame_hdr` does, the instrument adds every address that a
+call lands on, and tries again. When any of this is not clear, such as two
 functions that look like `SSL_read`, it hooks nothing in that module and says
 why. It looks only in modules that come with the application, not in the
 operating system's own, and it takes about 25 ms for a Flutter engine.

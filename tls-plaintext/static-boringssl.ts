@@ -32,15 +32,12 @@ export function locateStaticBoringSsl(image: ExecutableImage): BoringSslLocation
         return { kind: "unplaced", reason: "no table of its functions" };
     }
     const machineCode = machineCodeFor(image.architecture);
-    const functions = findErrorReportingFunctions(machineCode, image, image.functions, sourcePaths[0]);
-    try {
-        return { kind: "placed", entryPoints: identifyEntryPoints(machineCode, image.code, image.functions, functions) };
-    } catch (e) {
-        if (e instanceof UnrecognizedCode) {
-            return { kind: "unplaced", reason: e.message };
-        }
-        throw e;
+    const listed = placeEntryPoints(machineCode, image, image.functions, sourcePaths[0]);
+    if (listed.kind === "placed") {
+        return listed;
     }
+    const called = image.functions.including(machineCode.findCallTargets(image.code));
+    return placeEntryPoints(machineCode, image, called, sourcePaths[0]);
 }
 
 const sourcePathSuffix = "/ssl/ssl_lib.cc";
@@ -61,6 +58,18 @@ function startOfString(address: NativePointer, rangeStart: NativePointer): Nativ
         start = start.sub(1);
     }
     return start;
+}
+
+function placeEntryPoints(machineCode: MachineCode, image: ExecutableImage, table: FunctionTable, sourcePath: NativePointer): BoringSslLocation {
+    const functions = findErrorReportingFunctions(machineCode, image, table, sourcePath);
+    try {
+        return { kind: "placed", entryPoints: identifyEntryPoints(machineCode, image.code, table, functions) };
+    } catch (e) {
+        if (e instanceof UnrecognizedCode) {
+            return { kind: "unplaced", reason: e.message };
+        }
+        throw e;
+    }
 }
 
 const sslLibrary = 16;
@@ -133,7 +142,7 @@ function identifyEntryPoints(
     const doHandshake = onlyOne("SSL_do_handshake", functions, f => f.reasons.has(reasons.connectionTypeNotSet));
     expectReasonsWithin("SSL_do_handshake", doHandshake, doHandshakeReasons);
 
-    const handshakeCallers = functions.filter(f => f !== doHandshake && machineCode.calls(f.extent, doHandshake.extent.start));
+    const handshakeCallers = functions.filter(f => f !== doHandshake && calls(machineCode, f, doHandshake));
     const write = onlyOne("SSL_write", handshakeCallers, f => reportsAll(f, [reasons.uninitialized, reasons.handshakeFailure])
         && (f.reasons.has(reasons.badLength) || f.reasons.has(reasons.protocolIsShutdown)));
     expectReasonsWithin("SSL_write", write, writeReasons);
@@ -144,7 +153,7 @@ function identifyEntryPoints(
 
     const readOrPeek = readCore.reasons.has(reasons.shouldNotHaveBeenCalled)
         ? readCore
-        : onlyOne("SSL_read", functions, f => reportsOnly(f, readReasons) && machineCode.calls(f.extent, readCore.extent.start));
+        : readAmong(machineCode, functions.filter(f => reportsOnly(f, readReasons) && calls(machineCode, f, readCore)));
 
     const reporters = new Set([doHandshake, write, readCore, readOrPeek].flatMap(f => [...f.reporters]));
     if (reporters.size !== 1) {
@@ -172,6 +181,10 @@ function onlyOne(
     return matches[0];
 }
 
+function calls(machineCode: MachineCode, caller: ErrorReportingFunction, callee: ErrorReportingFunction): boolean {
+    return machineCode.callees(caller.extent).some(target => target.equals(callee.extent.start));
+}
+
 function reportsAll(f: ErrorReportingFunction, expected: number[]): boolean {
     return expected.every(reason => f.reasons.has(reason));
 }
@@ -180,6 +193,26 @@ function expectReasonsWithin(name: string, f: ErrorReportingFunction, allowed: n
     if (!reportsOnly(f, allowed)) {
         throw new UnrecognizedCode(`${name} reports unexpected errors`);
     }
+}
+
+function readAmong(machineCode: MachineCode, candidates: ErrorReportingFunction[]): ErrorReportingFunction {
+    if (candidates.length === 1) {
+        return candidates[0];
+    }
+    if (candidates.length === 2) {
+        const [first, second] = candidates.map(f => new Set(machineCode.callees(f.extent).map(target => target.toString())));
+        if (includesMore(first, second)) {
+            return candidates[0];
+        }
+        if (includesMore(second, first)) {
+            return candidates[1];
+        }
+    }
+    throw new UnrecognizedCode(`${candidates.length} candidates for SSL_read`);
+}
+
+function includesMore(larger: Set<string>, smaller: Set<string>): boolean {
+    return larger.size > smaller.size && [...smaller].every(callee => larger.has(callee));
 }
 
 const sslReadArgumentCount = 3;

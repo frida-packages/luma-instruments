@@ -181,6 +181,11 @@ export class FunctionTable {
         this.#starts = starts;
     }
 
+    including(starts: NativePointer[]): FunctionTable {
+        const offsets = starts.map(start => Number(start.sub(this.#base).toString()));
+        return new FunctionTable(this.#base, [...new Set([...this.#starts, ...offsets])].sort((a, b) => a - b));
+    }
+
     functionContaining(address: NativePointer): FunctionExtent | null {
         const offset = Number(address.sub(this.#base).toString());
         const starts = this.#starts;
