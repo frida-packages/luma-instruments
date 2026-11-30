@@ -128,5 +128,55 @@
       "newSession": "0x5fbaf8",
       "setHostName": "0x5fd394"
     }
+  },
+  "chrome-158.0.8127.92-android.arm64": {
+    "kind": "placed",
+    "entryPoints": {
+      "read": "0x4e865f8",
+      "write": "0x4e86984",
+      "doHandshake": "0x4e86228",
+      "newSession": "0x4e857c8",
+      "setHostName": "0x4e8792c"
+    }
+  },
+  "webview-157.0.8103.50-android.arm64": {
+    "kind": "placed",
+    "entryPoints": {
+      "read": "0x32784dc",
+      "write": "0x3272a14",
+      "doHandshake": "0x31e0ab0",
+      "newSession": "0x31dc964",
+      "setHostName": "0x31ddda8"
+    }
+  },
+  "cronet-143.0.7445.0-android.arm64": {
+    "kind": "placed",
+    "entryPoints": {
+      "read": "0x49ea00",
+      "write": "0x49eddc",
+      "doHandshake": "0x49e6b4",
+      "newSession": "0x49dd8c",
+      "setHostName": "0x49fb48"
+    }
+  },
+  "play-services-cronet-158.0.8127.22-android.arm64": {
+    "kind": "placed",
+    "entryPoints": {
+      "read": "0x55fc5c",
+      "write": "0x560038",
+      "doHandshake": "0x55f918",
+      "newSession": "0x55ee94",
+      "setHostName": "0x560f20"
+    }
+  },
+  "wonderous-2.2.8-android.arm64": {
+    "kind": "placed",
+    "entryPoints": {
+      "read": "0x73d7bc",
+      "write": "0x73dfc4",
+      "doHandshake": "0x73d3c4",
+      "newSession": null,
+      "setHostName": null
+    }
   }
 }

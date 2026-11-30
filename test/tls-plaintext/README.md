@@ -116,10 +116,19 @@ python3 test/tls-plaintext/recognize.py \
 | `flutter-3.50.1-release`, `-profile`, `-debug` | `FlutterMacOS` from the SDK's `bin/cache/artifacts/engine/darwin-x64{-release,-profile,}/FlutterMacOS.xcframework/macos-arm64_x86_64/` |
 | `flutter-3.50.1-android` | `libflutter.so` from `arm64_v8a_release` and `x86_64_release`, `1.0.0-4d35714800b9266b6693a58e1225ecd7e9e45ed7`, on `download.flutter.io` |
 | `rustdesk-1.4.6`, `wonderous-2.0.16`, `localsend-1.19.0` | `Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS` of each app |
+| `wonderous-2.2.8-android` | `lib/arm64-v8a/libflutter.so` in the app's `split_config.arm64_v8a.apk` |
+| `chrome-158.0.8127.92-android` | `lib/arm64-v8a/libchrome.so` in Chrome's `base.apk` |
+| `webview-157.0.8103.50-android` | `lib/arm64-v8a/libwebviewchromium.so` in Android System WebView's `base.apk` |
+| `cronet-143.0.7445.0-android` | `jni/arm64-v8a/libcronet.143.0.7445.0.so` in `org.chromium.net:cronet-embedded:143.7445.0` on Google's Maven |
+| `play-services-cronet-158.0.8127.22-android` | `lib/arm64-v8a/libcronet.158.0.8127.22.so` in Play services' `split_CronetDynamite_installtime.apk` |
 
 These engines span Dart 3.1 (2023) to 3.14 (2026). Android's is built for
 size: everything `SSL_read` needs is inlined into it, error reports pass
 through outlined helpers, and `ERR_put_error` has lost its unused parameter.
+
+The Android apps were pulled from a Pixel with `adb pull` of the paths `pm
+path` lists. Chromium's builds leave `SSL_read` calling `SSL_peek`, and
+Cronet's `.eh_frame_hdr` lists only a few hundred of its functions.
 
 ### Live, with a Flutter app
 
