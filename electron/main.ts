@@ -2,6 +2,7 @@ import { AppFacts } from "./app-facts.js";
 import { ArchiveFiles } from "./archive-files.js";
 import { AsarArchive } from "./asar-archive.js";
 import { WebContentsView } from "./contents-view.js";
+import { Conversations } from "./conversations.js";
 import { locateBundle } from "./electron-bundle.js";
 import { IpcLog } from "./ipc-log.js";
 import { MainConsole } from "./main-console.js";
@@ -35,6 +36,7 @@ export const instrument: CustomInstrument = {
         const bundleName = bundle.appPath.slice(bundle.appPath.lastIndexOf("/") + 1);
         const contents = new WebContentsView(ctx.widget("contents"), ctx.children("contents"), link, bundleName.replace(/\.app$/, ""));
         const ipc = new IpcLog(ctx.widget("ipc"), ctx.widget("message"), id => contents.label(id));
+        const conversations = new Conversations(ctx, id => contents.label(id));
         const mainConsole = new MainConsole(ctx.widget("console"), link, files, () => unreachable);
         status.note("process", `The ${role.label} of ${bundleName}`, guidanceFor(role));
         if (!RuntimeLink.supported) {
@@ -106,6 +108,7 @@ export const instrument: CustomInstrument = {
         function onDrained(drained: Drained): void {
             ipc.take(drained);
             contents.take(drained);
+            conversations.take(drained);
             if (drained.dropped !== 0) {
                 dropped += drained.dropped;
                 status.note("ipc", `${dropped} IPC message${(dropped === 1) ? "" : "s"} not recorded, over the cap of ${settings.ratePerSecond} a second`,

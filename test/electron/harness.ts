@@ -49,6 +49,19 @@ const ctx = {
     emit(value: unknown) {
         console.log("emit", JSON.stringify(value));
     },
+    openStream(options: CustomInstrumentStreamOptions) {
+        console.log("openStream", JSON.stringify(options));
+        let lastMessage = 0;
+        const carry = (direction: string) => (message: CustomInstrumentStreamMessage) => {
+            console.log(`${options.label}.${direction}Message`, JSON.stringify(message, (_key, value) => (typeof value === "bigint") ? `${value}n` : value));
+            return ++lastMessage;
+        };
+        return {
+            sentMessage: carry("sent"),
+            receivedMessage: carry("received"),
+            close: () => console.log(`${options.label}.close()`),
+        };
+    },
     widget: (id: string) => widgetHandle(id),
     children(template: string) {
         return {

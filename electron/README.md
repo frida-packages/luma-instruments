@@ -89,6 +89,19 @@ with its arguments and result in short form. Selecting a row puts the whole
 message, decoded, in the **Message** console, and so does typing its number
 there. Bytes, dates, maps, sets, errors and class instances keep their shape.
 
+Each web contents' IPC is also a stream in Luma's event stream, which
+**Conversations** shows as a column headed by the web contents, such as
+`#1 (Settings)`, and `Electron IPC`; messages that belong to no web contents
+share one more. A stream ends when its web contents is destroyed. `invoke`
+and `sendSync` are requests, received by the main process, and their result
+or error is a response linked to them; `send`, `postMessage` and what the
+main process sends a page are notifications. Each card is headed by its
+channel, with how many arguments it carries and their types as fields and the
+arguments as its body, a value to expand in the detail pane, which also has
+the message's number in the table, its kind, its frame and how many ports it
+transferred. A stream per web contents rather than per channel keeps a page's
+conversation in one column, in the order it happened.
+
 `invoke` handlers are found on `ipcMain`, on each `webContents.ipc`, and on
 each frame's `ipc` once the app has made it. **Pause** and **Resume** stop and
 restart recording, and **Clear** empties the table. A chatty app is held back
