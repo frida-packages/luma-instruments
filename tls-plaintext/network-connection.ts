@@ -206,6 +206,9 @@ export class NetworkConnections {
             return true;
         }
         const stack = this.#defaultStackOf(connection);
+        if (stack === null) {
+            return false;
+        }
         let layersTls = false;
         const thread = Process.getCurrentThreadId();
         this.#applicationProtocolVisits.set(thread, options => {
@@ -222,6 +225,9 @@ export class NetworkConnections {
     #quicDefinitionOf(connection: NativePointer): NativePointer | null {
         const nw = this.#nw;
         const stack = this.#defaultStackOf(connection);
+        if (stack === null) {
+            return null;
+        }
         const transport = nw.copyTransportProtocol(stack);
         nw.release(stack);
         if (transport.isNull()) {
@@ -232,9 +238,12 @@ export class NetworkConnections {
         return definition;
     }
 
-    #defaultStackOf(connection: NativePointer): NativePointer {
+    #defaultStackOf(connection: NativePointer): NativePointer | null {
         const nw = this.#nw;
         const parameters = nw.copyParameters(connection);
+        if (parameters.isNull()) {
+            return null;
+        }
         const stack = nw.copyDefaultStack(parameters);
         nw.release(parameters);
         return stack;
