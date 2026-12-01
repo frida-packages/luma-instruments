@@ -12,7 +12,7 @@ export class SessionSockets {
         for (const target of sessionCalls) {
             this.listeners.push(this.#watchSessionCall(target));
         }
-        for (const target of socketTransfers()) {
+        for (const target of exportsNamed(socketTransferNames)) {
             this.listeners.push(this.#watchSocketTransfer(target));
         }
     }
@@ -59,14 +59,18 @@ export class SessionSockets {
         if (this.#endpoints.has(key) || Socket.type(handle) === null) {
             return;
         }
-        this.#endpoints.set(key, { local: Socket.localAddress(handle), remote: Socket.peerAddress(handle) });
+        this.#endpoints.set(key, endpointsOf(handle));
     }
+}
+
+function endpointsOf(handle: number): SocketEndpoints {
+    return { local: Socket.localAddress(handle), remote: Socket.peerAddress(handle) };
 }
 
 const socketTransferNames = ["read", "recv", "recvfrom", "write", "send", "sendto"];
 
-function socketTransfers(): NativePointer[] {
-    const addresses = socketTransferNames.flatMap(name => {
+function exportsNamed(names: string[]): NativePointer[] {
+    const addresses = names.flatMap(name => {
         const address = Module.findGlobalExportByName(name);
         return (address !== null) ? [address.toString()] : [];
     });

@@ -69,19 +69,32 @@ function onlyFunction(name: string, extents: (FunctionExtent | null)[]): Functio
     return [...distinct.values()][0];
 }
 
+export type HostNameOf = (session: NativePointer) => string | null;
+
 export class ChromiumQuicStreams {
     readonly #observer: TlsTrafficObserver;
     readonly #library: TlsLibrary;
+    readonly #hostNameOf: HostNameOf;
     readonly #framers = new Map<ThreadId, NativePointer>();
     readonly #orders = new Map<string, StreamOrder>();
+    readonly #handshakes = new HandshakeOwnership();
 
-    constructor(module: Module, observer: TlsTrafficObserver) {
+    constructor(module: Module, observer: TlsTrafficObserver, hostNameOf: HostNameOf) {
         this.#observer = observer;
+        this.#hostNameOf = hostNameOf;
         this.#library = {
             name: module.name,
             webSocketPayloads: "unframed",
-            describe: () => quicSessionDetails,
+            describe: framer => this.#describe(framer),
         };
+    }
+
+    claimsHandshake(threadId: ThreadId, session: NativePointer): boolean {
+        const framer = this.#framers.get(threadId);
+        if (framer !== undefined) {
+            this.#handshakes.link(framer.toString(), session);
+        }
+        return this.#handshakes.owns(session);
     }
 
     get processFrames(): ScriptInvocationListenerCallbacks {
@@ -138,10 +151,17 @@ export class ChromiumQuicStreams {
         };
     }
 
+    #describe(framer: NativePointer): SessionDetails {
+        const session = this.#handshakes.sessionOf(framer.toString());
+        const serverName = (session !== null) ? this.#hostNameOf(session) : null;
+        return { ...quicSessionDetails, serverName, complete: serverName !== null };
+    }
+
     #restartIfCarried(framer: NativePointer): void {
         const key = framer.toString();
         if (this.#orders.has(key)) {
             this.#orders.delete(key);
+            this.#handshakes.forget(key);
             this.#observer.onFree(framer);
         }
     }
@@ -175,6 +195,45 @@ const quicSessionDetails: SessionDetails = {
     remote: null,
     complete: true,
 };
+
+class HandshakeOwnership {
+    readonly #sessions = new Map<string, NativePointer | null>();
+    readonly #owners = new Map<string, string | null>();
+
+    link(framer: string, session: NativePointer): void {
+        const key = session.toString();
+        const knownSession = this.#sessions.get(framer);
+        const knownOwner = this.#owners.get(key);
+        const sessionConflicts = knownSession !== undefined && (knownSession === null || !knownSession.equals(session));
+        const ownerConflicts = knownOwner !== undefined && knownOwner !== framer;
+        if (sessionConflicts || ownerConflicts) {
+            this.#sessions.set(framer, null);
+            this.#owners.set(key, null);
+            if (knownOwner !== undefined && knownOwner !== null) {
+                this.#sessions.set(knownOwner, null);
+            }
+            return;
+        }
+        this.#sessions.set(framer, session);
+        this.#owners.set(key, framer);
+    }
+
+    owns(session: NativePointer): boolean {
+        return this.#owners.has(session.toString());
+    }
+
+    sessionOf(framer: string): NativePointer | null {
+        return this.#sessions.get(framer) ?? null;
+    }
+
+    forget(framer: string): void {
+        const session = this.#sessions.get(framer);
+        this.#sessions.delete(framer);
+        if (session !== undefined && session !== null) {
+            this.#owners.delete(session.toString());
+        }
+    }
+}
 
 const initialEncryptionLevel = 0;
 const forwardSecureEncryptionLevel = 3;
