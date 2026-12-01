@@ -224,21 +224,20 @@ function elfFunctionTable(base: NativePointer, headerAddress: NativePointer): Fu
 }
 
 export class FunctionTable {
-    readonly #base: NativePointer;
+    readonly base: NativePointer;
     readonly #starts: number[];
 
     constructor(base: NativePointer, starts: number[]) {
-        this.#base = base;
+        this.base = base;
         this.#starts = starts;
     }
 
-    including(starts: NativePointer[]): FunctionTable {
-        const offsets = starts.map(start => Number(start.sub(this.#base).toString()));
-        return new FunctionTable(this.#base, [...new Set([...this.#starts, ...offsets])].sort((a, b) => a - b));
+    including(sortedStarts: Int32Array): FunctionTable {
+        return new FunctionTable(this.base, mergeSorted(this.#starts, sortedStarts));
     }
 
     functionContaining(address: NativePointer): FunctionExtent | null {
-        const offset = Number(address.sub(this.#base).toString());
+        const offset = Number(address.sub(this.base).toString());
         const starts = this.#starts;
         let low = 0;
         let high = starts.length;
@@ -253,6 +252,19 @@ export class FunctionTable {
         if (low === 0 || low === starts.length) {
             return null;
         }
-        return { start: this.#base.add(starts[low - 1]), end: this.#base.add(starts[low]) };
+        return { start: this.base.add(starts[low - 1]), end: this.base.add(starts[low]) };
     }
+}
+
+function mergeSorted(a: number[], b: Int32Array): number[] {
+    const merged: number[] = [];
+    let i = 0;
+    let j = 0;
+    while (i !== a.length || j !== b.length) {
+        const next = (j === b.length || (i !== a.length && a[i] <= b[j])) ? a[i++] : b[j++];
+        if (merged.length === 0 || merged[merged.length - 1] !== next) {
+            merged.push(next);
+        }
+    }
+    return merged;
 }

@@ -6,7 +6,7 @@ export interface MachineCode {
     callees(caller: FunctionExtent): NativePointer[];
     findCallsTo(code: MemoryRange[], callee: NativePointer): NativePointer[];
     passesOwnArguments(caller: FunctionExtent, site: NativePointer, count: number): boolean;
-    findCallTargets(code: MemoryRange[]): NativePointer[];
+    findCallTargets(code: MemoryRange[], base: NativePointer): Int32Array;
 }
 
 export interface PassingCall {
@@ -71,22 +71,10 @@ const arm64: MachineCode = {
         return words.every(word => isArm64Prologue(word, count));
     },
 
-    findCallTargets(code) {
-        const calls = code.flatMap(range => scanWords(range, arm64BranchWithLinkPattern));
-        const tailCalls = code.flatMap(range => scanWords(range, arm64BranchPattern)
-            .filter(site => site.compare(range.base) > 0 && isArm64Epilogue(site.sub(4).readU32())));
-        const entriesAfterEnds = code.flatMap(range => [arm64SignReturnAddressPattern, arm64CallTargetPattern]
-            .flatMap(pattern => scanWords(range, pattern))
-            .filter(entry => entry.compare(range.base) > 0 && isArm64FlowEnd(entry.sub(4).readU32())));
-        const branchTargets = [...calls, ...tailCalls].map(site => arm64BranchTarget(site, site.readU32()));
-        return [...branchTargets, ...entriesAfterEnds];
+    findCallTargets(code, base) {
+        return scanner().callTargets("arm64", code, base);
     },
 };
-
-const arm64BranchWithLinkPattern = wordPattern(0x94000000, 0xfc000000);
-const arm64BranchPattern = wordPattern(0x14000000, 0xfc000000);
-const arm64SignReturnAddressPattern = wordPattern(0xd503233f, 0xffffffff);
-const arm64CallTargetPattern = wordPattern(0xd503245f, 0xffffff7f);
 
 interface AddressLoad {
     address: NativePointer;
@@ -161,16 +149,8 @@ function arm64HelperEntry(add: NativePointer): NativePointer {
     }
 }
 
-const arm64CallWindow = 0x10000;
-
 function findArm64CallsTo(code: MemoryRange[], callee: NativePointer): NativePointer[] {
-    return code.flatMap(range => scanRelativeWindows(range, arm64CallWindow, (windowStart, windowEnd) => {
-        const largest = signedDistance(windowStart, callee) / 4;
-        const smallest = signedDistance(windowEnd.sub(4), callee) / 4;
-        return [...new Set([smallest, largest].map(words => (words >>> 14) & 0xfff))]
-            .map(high => `00 ${hexByte((high & 0x3) << 6)} ${hexByte((high >>> 2) & 0xff)} ${hexByte(0x94 | (high >>> 10))} : 00 c0 ff ff`);
-    })).filter(site => (site.toUInt32() & 3) === 0 && isArm64BranchWithLink(site.readU32())
-        && arm64BranchTarget(site, site.readU32()).equals(callee));
+    return scanner().callsTo("arm64", code, callee);
 }
 
 function isArm64Prologue(word: number, argumentCount: number): boolean {
@@ -188,17 +168,7 @@ function scanWords(range: MemoryRange, pattern: string): NativePointer[] {
         .filter(site => (site.toUInt32() & 3) === 0);
 }
 
-function isArm64Epilogue(word: number): boolean {
-    const authenticateReturn = word >>> 0 === 0xd50323bf;
-    const popFrame = ((word & 0xffc07fff) >>> 0) === 0xa8c07bfd;
-    return authenticateReturn || popFrame;
-}
 
-function isArm64FlowEnd(word: number): boolean {
-    const breakpoint = ((word & 0xffe0001f) >>> 0) === 0xd4200000;
-    const halt = ((word & 0xffe0001f) >>> 0) === 0xd4400000;
-    return isArm64Return(word) || isArm64Branch(word) || breakpoint || halt;
-}
 
 function isArm64PageAddress(word: number): boolean {
     return ((word & 0x9f000000) >>> 0) === 0x90000000;
@@ -249,7 +219,6 @@ const x64CallLength = 5;
 const x64ShortJumpLength = 2;
 const x64ArgumentRegisters = new Map([[7, 0], [6, 1], [2, 2], [1, 3], [8, 4], [9, 5]]);
 const x64PathRegisterLeas = ["0d", "15"].map(modrm => ({ bytes: `48 8d ${modrm}`, mask: "ff ff ff", length: x64LeaLength }));
-const x64Call = { bytes: "e8", mask: "ff", length: x64CallLength };
 const x64AnyRegisterLea = { bytes: "48 8d 05", mask: "fb ff c7", length: x64LeaLength };
 const int32Range = 2 ** 31;
 const x64SubtractFromStackPointer = 0xec;
@@ -286,7 +255,7 @@ const x64: MachineCode = {
     },
 
     findCallsTo(code, callee) {
-        return code.flatMap(range => findX64RelativeReferences(range, callee, x64Call));
+        return scanner().callsTo("x64", code, callee);
     },
 
     passesOwnArguments(caller, site, count) {
@@ -301,10 +270,8 @@ const x64: MachineCode = {
         return cursor.equals(site);
     },
 
-    findCallTargets(code) {
-        return code.flatMap(range => Memory.scanSync(range.base, range.size, "e8")
-            .map(({ address }) => offsetBy(address.add(x64CallLength), address.add(1).readS32()))
-            .filter(target => code.some(r => target.compare(r.base) >= 0 && target.compare(r.base.add(r.size)) < 0)));
+    findCallTargets(code, base) {
+        return scanner().callTargets("x64", code, base);
     },
 };
 
@@ -451,6 +418,275 @@ function scanRelativeWindows(range: MemoryRange, windowSize: number, patternsFor
     }
     return matches;
 }
+
+type ScannedArchitecture = "arm64" | "x64";
+
+let codeScanner: CodeScanner | null = null;
+
+function scanner(): CodeScanner {
+    codeScanner ??= new CodeScanner();
+    return codeScanner;
+}
+
+class CodeScanner {
+    readonly #module = new CModule(codeScannerSource);
+    readonly #callTargets = {
+        arm64: this.#scanFunction("arm64_call_targets"),
+        x64: this.#scanFunction("x64_call_targets"),
+    };
+    readonly #callSites = {
+        arm64: this.#scanFunction("arm64_calls_to"),
+        x64: this.#scanFunction("x64_calls_to"),
+    };
+    readonly #free = new NativeFunction(this.#module.free_scan_result, "void", ["pointer"]);
+
+    callTargets(architecture: ScannedArchitecture, code: MemoryRange[], base: NativePointer): Int32Array {
+        const result = Memory.alloc(Process.pointerSize);
+        const count = this.#callTargets[architecture](codeRanges(code), code.length, base, result);
+        const offsets = new Int32Array(result.readPointer().readByteArray(count * 4)!);
+        this.#free(result.readPointer());
+        return offsets;
+    }
+
+    callsTo(architecture: ScannedArchitecture, code: MemoryRange[], callee: NativePointer): NativePointer[] {
+        const result = Memory.alloc(Process.pointerSize);
+        const count = this.#callSites[architecture](codeRanges(code), code.length, callee, result);
+        const sites = Array.from({ length: count }, (_, i) => result.readPointer().add(i * Process.pointerSize).readPointer());
+        this.#free(result.readPointer());
+        return sites;
+    }
+
+    #scanFunction(name: string) {
+        return new NativeFunction(this.#module[name], "uint", ["pointer", "uint", "pointer", "pointer"]);
+    }
+}
+
+const codeRangeSize = 16;
+
+function codeRanges(code: MemoryRange[]): NativePointer {
+    const ranges = Memory.alloc(code.length * codeRangeSize);
+    code.forEach((range, i) => {
+        const entry = ranges.add(i * codeRangeSize);
+        entry.writePointer(range.base);
+        entry.add(Process.pointerSize).writeU64(range.size);
+    });
+    return ranges;
+}
+
+const codeScannerSource = `
+#include <glib.h>
+
+typedef struct _CodeRange CodeRange;
+
+struct _CodeRange
+{
+  const guint8 * base;
+  guint64 size;
+};
+
+static guint collect_offsets (const guint8 * bits, guint64 n_slots, guint granularity, gint32 ** result);
+static guint64 span_from (const CodeRange * ranges, guint n_ranges, const guint8 * base);
+
+guint
+arm64_call_targets (const CodeRange * ranges, guint n_ranges, const guint8 * base, gint32 ** result)
+{
+  guint64 n_slots = span_from (ranges, n_ranges, base) / 4;
+  guint8 * bits = g_malloc0 (n_slots / 8 + 1);
+  guint r;
+
+  for (r = 0; r != n_ranges; r++)
+  {
+    const guint32 * cursor = (const guint32 *) ranges[r].base;
+    const guint32 * end = cursor + ranges[r].size / 4;
+    guint64 slot = (guint64) ((const guint8 *) cursor - base) / 4;
+    guint32 previous = 0;
+
+    for (; cursor != end; cursor++, slot++)
+    {
+      guint32 word = *cursor;
+      guint32 kind = word & 0xfc000000;
+      guint64 target;
+
+      if (kind == 0x94000000 || (kind == 0x14000000
+          && (previous == 0xd50323bf || (previous & 0xffc07fff) == 0xa8c07bfd)))
+      {
+        target = slot + (guint64) (((gint64) (gint32) (word << 6)) >> 6);
+      }
+      else if ((word == 0xd503233f || (word & 0xffffff7f) == 0xd503245f)
+          && ((previous & 0xfffffbff) == 0xd65f0bff || previous == 0xd65f03c0
+            || (previous & 0xfc000000) == 0x14000000
+            || (previous & 0xffe0001f) == 0xd4200000 || (previous & 0xffe0001f) == 0xd4400000))
+      {
+        target = slot;
+      }
+      else
+      {
+        target = n_slots;
+      }
+
+      if (target < n_slots)
+        bits[target >> 3] |= 1 << (target & 7);
+
+      previous = word;
+    }
+  }
+
+  return collect_offsets (bits, n_slots, 4, result);
+}
+
+guint
+x64_call_targets (const CodeRange * ranges, guint n_ranges, const guint8 * base, gint32 ** result)
+{
+  guint64 n_slots = span_from (ranges, n_ranges, base);
+  guint8 * bits = g_malloc0 (n_slots / 8 + 1);
+  guint r;
+
+  for (r = 0; r != n_ranges; r++)
+  {
+    const guint8 * cursor = ranges[r].base;
+    const guint8 * end = (ranges[r].size >= 5) ? cursor + ranges[r].size - 4 : cursor;
+    guint64 next_slot = (guint64) (cursor - base) + 5;
+
+    for (; cursor != end; cursor++, next_slot++)
+    {
+      guint64 target;
+      const guint8 * target_address;
+      guint i;
+
+      if (*cursor != 0xe8)
+        continue;
+
+      target = next_slot + (guint64) (gint64) *(const gint32 *) (cursor + 1);
+      if (target >= n_slots)
+        continue;
+
+      target_address = base + target;
+      for (i = 0; i != n_ranges; i++)
+      {
+        if (target_address >= ranges[i].base && target_address < ranges[i].base + ranges[i].size)
+        {
+          bits[target >> 3] |= 1 << (target & 7);
+          break;
+        }
+      }
+    }
+  }
+
+  return collect_offsets (bits, n_slots, 1, result);
+}
+
+guint
+arm64_calls_to (const CodeRange * ranges, guint n_ranges, const guint8 * callee, gpointer ** result)
+{
+  GArray * sites = g_array_new (FALSE, FALSE, sizeof (gpointer));
+  guint count;
+  guint r;
+
+  for (r = 0; r != n_ranges; r++)
+  {
+    const guint32 * cursor = (const guint32 *) ranges[r].base;
+    const guint32 * end = cursor + ranges[r].size / 4;
+    gint64 distance = (callee - (const guint8 *) cursor) / 4;
+
+    for (; cursor != end; cursor++, distance--)
+    {
+      guint32 word = *cursor;
+
+      if (word == (0x94000000 | ((guint32) distance & 0x3ffffff)) && distance >= -0x2000000 && distance < 0x2000000)
+      {
+        gpointer site = (gpointer) cursor;
+        g_array_append_val (sites, site);
+      }
+    }
+  }
+
+  count = sites->len;
+  *result = (gpointer *) g_array_free (sites, FALSE);
+
+  return count;
+}
+
+guint
+x64_calls_to (const CodeRange * ranges, guint n_ranges, const guint8 * callee, gpointer ** result)
+{
+  GArray * sites = g_array_new (FALSE, FALSE, sizeof (gpointer));
+  guint count;
+  guint r;
+
+  for (r = 0; r != n_ranges; r++)
+  {
+    const guint8 * cursor = ranges[r].base;
+    const guint8 * end = (ranges[r].size >= 5) ? cursor + ranges[r].size - 4 : cursor;
+    gint64 distance = callee - (cursor + 5);
+
+    for (; cursor != end; cursor++, distance--)
+    {
+      if (*cursor == 0xe8 && (gint64) *(const gint32 *) (cursor + 1) == distance)
+      {
+        gpointer site = (gpointer) cursor;
+        g_array_append_val (sites, site);
+      }
+    }
+  }
+
+  count = sites->len;
+  *result = (gpointer *) g_array_free (sites, FALSE);
+
+  return count;
+}
+
+void
+free_scan_result (gpointer result)
+{
+  g_free (result);
+}
+
+static guint
+collect_offsets (const guint8 * bits, guint64 n_slots, guint granularity, gint32 ** result)
+{
+  GArray * offsets = g_array_new (FALSE, FALSE, sizeof (gint32));
+  const guint8 * cursor = bits;
+  const guint8 * end = bits + (n_slots + 7) / 8;
+  gint32 first_offset = 0;
+  gint32 stride = 8 * granularity;
+  guint count;
+
+  for (; cursor != end; cursor++, first_offset += stride)
+  {
+    guint8 byte = *cursor;
+    gint32 offset = first_offset;
+
+    for (; byte != 0; byte >>= 1, offset += granularity)
+    {
+      if ((byte & 1) != 0)
+        g_array_append_val (offsets, offset);
+    }
+  }
+
+  g_free ((gpointer) bits);
+
+  count = offsets->len;
+  *result = (gint32 *) g_array_free (offsets, FALSE);
+
+  return count;
+}
+
+static guint64
+span_from (const CodeRange * ranges, guint n_ranges, const guint8 * base)
+{
+  guint64 span = 0;
+  guint r;
+
+  for (r = 0; r != n_ranges; r++)
+  {
+    guint64 end = (guint64) (ranges[r].base + ranges[r].size - base);
+    if (end > span)
+      span = end;
+  }
+
+  return span;
+}
+`;
 
 function isWithin(extent: FunctionExtent, address: NativePointer): boolean {
     return address.compare(extent.start) >= 0 && address.compare(extent.end) < 0;

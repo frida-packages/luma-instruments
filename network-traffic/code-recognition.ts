@@ -27,7 +27,7 @@ export class FunctionTables {
     }
 
     #calledTable(): FunctionTable {
-        this.#called ??= this.listed.including(this.machineCode.findCallTargets(this.image.code));
+        this.#called ??= this.listed.including(this.machineCode.findCallTargets(this.image.code, this.listed.base));
         return this.#called;
     }
 }

@@ -42,7 +42,8 @@ function listErrorFunctions(image: NonNullable<ReturnType<typeof readExecutableI
     if (sourcePath === null || image.functions === null) {
         return [];
     }
-    return findErrorReportingFunctions(machineCodeFor(image.architecture), image, image.functions, sourcePath)
+    const reports = machineCodeFor(image.architecture).findCallsPassing(image.code, sourcePath);
+    return findErrorReportingFunctions(reports, image.functions)
         .map(f => ({ start: offsetOf(f.extent.start, base), reasons: [...f.reasons], reporters: [...f.reporters].map(r => offsetOf(ptr(r), base)) }));
 }
 

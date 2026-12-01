@@ -1,6 +1,6 @@
 import { FunctionTables, nulTerminatedPattern, placeUnlessUnrecognized, UnrecognizedCode, type Placement } from "./code-recognition.js";
 import type { ExecutableImage, FunctionExtent, FunctionTable } from "./executable-image.js";
-import type { MachineCode } from "./machine-code.js";
+import type { MachineCode, PassingCall } from "./machine-code.js";
 
 export type BoringSslLocation = { kind: "absent" } | Placement<BoringSslEntryPoints>;
 
@@ -29,7 +29,8 @@ export function locateStaticBoringSsl(image: ExecutableImage, tables: FunctionTa
     if (tables === null) {
         return { kind: "unplaced", reason: "no table of its functions" };
     }
-    return tables.place(table => placeEntryPoints(tables.machineCode, image, table, sourcePaths[0]));
+    const reports = tables.machineCode.findCallsPassing(image.code, sourcePaths[0]);
+    return tables.place(table => placeEntryPoints(tables.machineCode, image.code, table, reports));
 }
 
 const sourcePathSuffix = "/ssl/ssl_lib.cc";
@@ -54,24 +55,19 @@ function startOfString(address: NativePointer, rangeStart: NativePointer): Nativ
 
 function placeEntryPoints(
     machineCode: MachineCode,
-    image: ExecutableImage,
+    code: MemoryRange[],
     table: FunctionTable,
-    sourcePath: NativePointer,
+    reports: PassingCall[],
 ): Placement<BoringSslEntryPoints> {
-    const functions = findErrorReportingFunctions(machineCode, image, table, sourcePath);
-    return placeUnlessUnrecognized(() => identifyEntryPoints(machineCode, image.code, table, functions));
+    const functions = findErrorReportingFunctions(reports, table);
+    return placeUnlessUnrecognized(() => identifyEntryPoints(machineCode, code, table, functions));
 }
 
 const sslLibrary = 16;
 
-export function findErrorReportingFunctions(
-    machineCode: MachineCode,
-    image: ExecutableImage,
-    functions: FunctionTable,
-    sourcePath: NativePointer,
-): ErrorReportingFunction[] {
+export function findErrorReportingFunctions(reports: PassingCall[], functions: FunctionTable): ErrorReportingFunction[] {
     const found = new Map<string, ErrorReportingFunction>();
-    for (const call of machineCode.findCallsPassing(image.code, sourcePath)) {
+    for (const call of reports) {
         const library = call.constants.get(0);
         const reason = call.constants.get(call.argument - 1);
         const extent = functions.functionContaining(call.site);
