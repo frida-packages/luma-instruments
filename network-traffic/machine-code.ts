@@ -512,7 +512,9 @@ arm64_call_targets (const CodeRange * ranges, guint n_ranges, const guint8 * bas
       {
         target = slot + (guint64) (((gint64) (gint32) (word << 6)) >> 6);
       }
-      else if ((word == 0xd503233f || (word & 0xffffff7f) == 0xd503245f)
+      else if ((word == 0xd503233f || (word & 0xffffff7f) == 0xd503245f
+            || (word & 0xff8003ff) == 0xd10003ff || (word & 0xffe003e0) == 0xa9a003e0
+            || (word & 0xffe003e0) == 0x6da003e0)
           && ((previous & 0xfffffbff) == 0xd65f0bff || previous == 0xd65f03c0
             || (previous & 0xfc000000) == 0x14000000
             || (previous & 0xffe0001f) == 0xd4200000 || (previous & 0xffe0001f) == 0xd4400000))
