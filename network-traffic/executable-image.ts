@@ -134,7 +134,7 @@ function machOFunctionTable(
         delta = 0;
         shift = 0;
     }
-    return new FunctionTable(base, starts);
+    return new FunctionTable(base, starts, false);
 }
 
 const supportedUnwindInfoVersion = 1;
@@ -151,7 +151,7 @@ function compactUnwindFunctionTable(base: NativePointer, unwindInfo: NativePoint
     const pagedEntries = Array.from({ length: header.indexCount - 1 },
         (_, i) => UnwindIndexEntry.at(unwindInfo.add(header.indexOffset + i * UnwindIndexEntry.size)));
     const starts = pagedEntries.flatMap(entry => secondLevelFunctionOffsets(unwindInfo.add(entry.secondLevelPageOffset), entry.functionOffset));
-    return new FunctionTable(base, starts);
+    return new FunctionTable(base, starts, true);
 }
 
 function secondLevelFunctionOffsets(page: NativePointer, firstFunctionOffset: number): number[] {
@@ -220,20 +220,22 @@ function elfFunctionTable(base: NativePointer, headerAddress: NativePointer): Fu
     const entryWords = EhFrameTableEntry.size / 4;
     const table = new Int32Array(headerAddress.add(EhFrameHeader.size).readByteArray(header.count * EhFrameTableEntry.size)!);
     const starts = Array.from({ length: header.count }, (_, i) => headerOffset + table[i * entryWords]);
-    return new FunctionTable(base, starts);
+    return new FunctionTable(base, starts, false);
 }
 
 export class FunctionTable {
     readonly base: NativePointer;
+    readonly mergesNeighbors: boolean;
     readonly #starts: number[];
 
-    constructor(base: NativePointer, starts: number[]) {
+    constructor(base: NativePointer, starts: number[], mergesNeighbors: boolean) {
         this.base = base;
+        this.mergesNeighbors = mergesNeighbors;
         this.#starts = starts;
     }
 
     including(sortedStarts: Int32Array): FunctionTable {
-        return new FunctionTable(this.base, mergeSorted(this.#starts, sortedStarts));
+        return new FunctionTable(this.base, mergeSorted(this.#starts, sortedStarts), false);
     }
 
     functionContaining(address: NativePointer): FunctionExtent | null {

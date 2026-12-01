@@ -22,6 +22,9 @@ export class FunctionTables {
     }
 
     place<T>(placeWith: (table: FunctionTable) => Placement<T>): Placement<T> {
+        if (this.listed.mergesNeighbors) {
+            return placeWith(this.#calledTable());
+        }
         const placed = placeWith(this.listed);
         return (placed.kind === "placed") ? placed : placeWith(this.#calledTable());
     }
