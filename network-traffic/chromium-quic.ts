@@ -45,15 +45,20 @@ function identifyEntryPoints(machineCode: MachineCode, code: MemoryRange[], tabl
     const delivers = (f: FunctionExtent) => machineCode.callees(f).some(callee => callee.equals(deliverStreamFrame.start));
     const processFrames = delivers(readStreamFrame)
         ? readStreamFrame
-        : onlyFunction("ProcessIetfFrameData", machineCode.findCallsTo(code, readStreamFrame.start)
+        : processingCaller(machineCode.findCallsTo(code, readStreamFrame.start)
             .map(site => table.functionContaining(site))
-            .filter(caller => caller !== null && delivers(caller)));
+            .filter(caller => caller !== null), delivers);
 
     return {
         processFrames: processFrames.start,
         deliverStreamFrame: deliverStreamFrame.start,
         appendStreamFrame: appendStreamFrame.start,
     };
+}
+
+function processingCaller(callers: FunctionExtent[], delivers: (f: FunctionExtent) => boolean): FunctionExtent {
+    const delivering = callers.filter(delivers);
+    return onlyFunction("ProcessIetfFrameData", (delivering.length !== 0) ? delivering : callers);
 }
 
 function onlyFunction(name: string, extents: (FunctionExtent | null)[]): FunctionExtent {
