@@ -1,7 +1,7 @@
 import type { Connection } from "./connection.js";
 import type { Http1StartLine } from "./http1-start-line.js";
 import type { StreamSwitch } from "./stream-framing.js";
-import type { Direction } from "./tls-libraries.js";
+import type { Direction, SessionDetails } from "./tls-libraries.js";
 import type { TrafficView } from "./traffic-view.js";
 
 export interface Chunk {
@@ -14,7 +14,7 @@ export interface Chunk {
 export class PayloadCapture {
     readonly #ctx: CustomInstrumentContext;
     readonly #view: TrafficView;
-    readonly #streams = new Map<Connection, CustomInstrumentStream>();
+    readonly #streams = new Map<Connection, OpenStream>();
     readonly #streamLanes = new Map<Connection, Set<string>>();
     readonly #seenLanes = new Map<Connection, Set<string>>();
     #enabled = true;
@@ -47,7 +47,7 @@ export class PayloadCapture {
             return;
         }
         const bytes = data.readByteArray(Math.min(length, this.#chunkLimit))!;
-        const stream = this.#streams.get(connection) ?? this.#open(connection);
+        const stream = this.#streamOf(connection);
         const lanes = this.#streamLanes.get(connection)!;
         const joined = start === "missed" || (!lanes.has(lane) && laneSeenBefore);
         lanes.add(lane);
@@ -68,13 +68,13 @@ export class PayloadCapture {
     }
 
     end(connection: Connection): void {
-        this.#streams.get(connection)?.close();
+        this.#streams.get(connection)?.stream.close();
         this.#streams.delete(connection);
         this.#streamLanes.delete(connection);
     }
 
     dispose(): void {
-        for (const stream of this.#streams.values()) {
+        for (const { stream } of this.#streams.values()) {
             stream.close();
         }
         this.#streams.clear();
@@ -97,19 +97,45 @@ export class PayloadCapture {
         return this.#hostPattern === null || this.#hostPattern.test(connection.label);
     }
 
+    #streamOf(connection: Connection): CustomInstrumentStream {
+        const open = this.#streams.get(connection);
+        if (open === undefined) {
+            return this.#open(connection);
+        }
+        if (open.details !== connection.details) {
+            this.#reshape(open, connection);
+        }
+        return open.stream;
+    }
+
     #open(connection: Connection): CustomInstrumentStream {
-        const { local, remote } = connection.details;
-        const stream = this.#ctx.openStream({
-            label: streamLabel(connection),
-            details: sessionFields(connection),
-            protocol: connection.declaredProtocol,
-            local,
-            remote,
-        });
-        this.#streams.set(connection, stream);
+        const shape = streamShape(connection);
+        const stream = this.#ctx.openStream({ ...shape, protocol: connection.declaredProtocol });
+        this.#streams.set(connection, { stream, details: connection.details, shape: JSON.stringify(shape) });
         this.#streamLanes.set(connection, new Set());
         return stream;
     }
+
+    #reshape(open: OpenStream, connection: Connection): void {
+        open.details = connection.details;
+        const shape = streamShape(connection);
+        const key = JSON.stringify(shape);
+        if (key !== open.shape) {
+            open.shape = key;
+            open.stream.update(shape);
+        }
+    }
+}
+
+interface OpenStream {
+    stream: CustomInstrumentStream;
+    details: SessionDetails;
+    shape: string;
+}
+
+function streamShape(connection: Connection): Required<CustomInstrumentStreamUpdate> {
+    const { local, remote } = connection.details;
+    return { label: streamLabel(connection), details: sessionFields(connection), local, remote };
 }
 
 function streamLabel(connection: Connection): string {

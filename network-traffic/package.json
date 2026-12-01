@@ -3,7 +3,7 @@
   "displayName": "Network Traffic",
   "version": "1.2.0",
   "main": "main.ts",
-  "engines": { "luma": ">=5.0.0" },
+  "engines": { "luma": ">=5.1.0" },
   "dependencies": { "frida-java-bridge": "^7.1.0" },
   "luma": {
     "icon": { "kind": "file", "value": "icon.png" },

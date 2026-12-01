@@ -25,6 +25,10 @@ const ctx = {
         return {
             sent: transfer("sent"),
             received: transfer("received"),
+            update: (changes: CustomInstrumentStreamUpdate) => {
+                console.log(`stream ${render(label)}.update(${render(changes)})`);
+                label = changes.label ?? label;
+            },
             close: () => console.log(`stream ${render(label)}.close()`),
         };
     },
