@@ -1,7 +1,7 @@
 {
   "name": "network-traffic",
   "displayName": "Network Traffic",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "main.ts",
   "engines": { "luma": ">=5.0.0" },
   "dependencies": { "frida-java-bridge": "^7.1.0" },
