@@ -90,13 +90,13 @@ export class NetworkObjects {
         return candidates
             .filter(({ address, value }) => value.and(this.#isaClassMask).equals(cls)
                 && address.and(OBJECT_ALIGNMENT_MASK).isNull()
-                && this.#mallocSize(address).toNumber() >= instanceSize
+                && this.#allocationSizeOf(address) >= instanceSize
                 && this.#classOf(address).equals(cls))
             .map(({ address }) => address);
     }
 
     #receiveHandlerOf(group: NativePointer): GroupHandler[] {
-        const size = this.#mallocSize(group).toNumber();
+        const size = this.#allocationSizeOf(group);
         for (let offset = Process.pointerSize; offset < size; offset += Process.pointerSize) {
             const value = group.add(offset).readPointer().strip();
             if (this.#isCompletionBlock(value) && this.#hasGroupReceiveSignature(value)) {
@@ -107,7 +107,7 @@ export class NetworkObjects {
     }
 
     #holdsAny(object: NativePointer, held: Set<string>): boolean {
-        const size = this.#mallocSize(object).toNumber();
+        const size = this.#allocationSizeOf(object);
         for (let offset = Process.pointerSize; offset < size; offset += Process.pointerSize) {
             if (held.has(object.add(offset).readPointer().strip().toString())) {
                 return true;
@@ -117,7 +117,7 @@ export class NetworkObjects {
     }
 
     #pendingReadIn(request: NativePointer, live: Set<string>): PendingRead[] {
-        const size = this.#mallocSize(request).toNumber();
+        const size = this.#allocationSizeOf(request);
         let completion: NativePointer | null = null;
         let connection: NativePointer | null = null;
         for (let offset = Process.pointerSize; offset < size; offset += Process.pointerSize) {
@@ -137,7 +137,7 @@ export class NetworkObjects {
 
     #isCompletionBlock(value: NativePointer): boolean {
         return !value.isNull()
-            && this.#mallocSize(value).toNumber() !== 0
+            && this.#allocationSizeOf(value) !== 0
             && this.#blocks.isMallocBlock(value)
             && Process.findRangeByAddress(this.#blocks.invokeOf(value))?.protection.includes("x") === true;
     }
@@ -156,6 +156,14 @@ export class NetworkObjects {
     #signatureMatches(block: NativePointer, pattern: RegExp): boolean {
         const signature = this.#blocks.signatureOf(block);
         return signature !== null && pattern.test(signature);
+    }
+
+    #allocationSizeOf(address: NativePointer): number {
+        try {
+            return this.#mallocSize(address).toNumber();
+        } catch (e) {
+            return 0;
+        }
     }
 }
 
