@@ -78,6 +78,7 @@ interface HookedModule {
 }
 
 type TransferredLength = (retval: InvocationReturnValue, lengthStore: NativePointer) => number;
+type SessionOf = (threadId: ThreadId, argument: NativePointer) => NativePointer;
 
 class TlsInterceptor {
     readonly #observer: TlsTrafficObserver;
@@ -170,10 +171,11 @@ class TlsInterceptor {
 
     #hookEntryPoints(module: Module, hooked: HookedModule, entryPoints: BoringSslEntryPoints): string {
         const hostNameOffset = (entryPoints.setHostName !== null) ? learnHostNameOffset(entryPoints.setHostName) : null;
-        const sockets = new SessionSockets([entryPoints.read, entryPoints.write, entryPoints.doHandshake]);
+        const sockets = new SessionSockets([entryPoints.readCore, entryPoints.write, entryPoints.doHandshake]);
         hooked.listeners.push(...sockets.listeners);
         const library = staticBoringSslLibrary(module, hostNameOffset, sockets);
-        this.#attachTransfer(hooked, entryPoints.read, library, "received", returnedLength);
+        const readSessions = this.#watchReadSessions(hooked, entryPoints.readCore);
+        this.#attachTransfer(hooked, entryPoints.read, library, "received", returnedLength, readSessions);
         this.#attachTransfer(hooked, entryPoints.write, library, "sent", returnedLength);
         this.#attachHandshake(hooked, entryPoints.doHandshake, library);
         this.#attachSessionCreation(hooked, entryPoints.newSession, library, session => sockets.forget(session));
@@ -187,12 +189,27 @@ class TlsInterceptor {
         this.#attach(hooked, entryPoints.appendStreamFrame, streams.appendStreamFrame);
     }
 
+    #watchReadSessions(hooked: HookedModule, readCore: NativePointer): SessionOf {
+        const sessions = new Map<ThreadId, NativePointer>();
+        this.#attach(hooked, readCore, {
+            onEnter(args) {
+                sessions.set(this.threadId, args[0]);
+            },
+        });
+        return (threadId, argument) => {
+            const session = sessions.get(threadId) ?? argument;
+            sessions.delete(threadId);
+            return session;
+        };
+    }
+
     #attachTransfer(
         hooked: HookedModule,
         target: NativePointer | null,
         library: TlsLibrary,
         direction: Direction,
         transferred: TransferredLength,
+        sessionOf: SessionOf = sessionArgument,
     ): void {
         const observer = this.#observer;
         const threadsInTransfer = this.#threadsInTransfer;
@@ -214,7 +231,7 @@ class TlsInterceptor {
                 threadsInTransfer.delete(this.threadId);
                 const length = transferred(retval, this.lengthStore);
                 if (length > 0) {
-                    observer.onData(this.session, library, direction, this.data, length);
+                    observer.onData(sessionOf(this.threadId, this.session), library, direction, this.data, length);
                 }
             },
         });
@@ -410,6 +427,10 @@ function staticBoringSslLibrary(module: Module, hostNameOffset: number | null, s
             };
         },
     };
+}
+
+function sessionArgument(threadId: ThreadId, argument: NativePointer): NativePointer {
+    return argument;
 }
 
 function returnedLength(retval: InvocationReturnValue): number {

@@ -6,6 +6,7 @@ export type BoringSslLocation = { kind: "absent" } | Placement<BoringSslEntryPoi
 
 export interface BoringSslEntryPoints {
     read: NativePointer;
+    readCore: NativePointer;
     write: NativePointer;
     doHandshake: NativePointer;
     newSession: NativePointer | null;
@@ -145,6 +146,7 @@ function identifyEntryPoints(
 
     return {
         read: readAbovePeek(machineCode, code, table, readOrPeek.extent.start) ?? readOrPeek.extent.start,
+        readCore: readCore.extent.start,
         write: write.extent.start,
         doHandshake: doHandshake.extent.start,
         newSession: optionalOne(functions, f => f.reasons.has(reasons.nullSslContext), newSessionReasons),
@@ -179,16 +181,12 @@ function expectReasonsWithin(name: string, f: ErrorReportingFunction, allowed: n
 }
 
 function readAmong(candidates: ErrorReportingFunction[]): ErrorReportingFunction {
-    if (candidates.length === 1) {
-        return candidates[0];
+    const sizes = candidates.map(f => extentSize(f.extent));
+    const largest = Math.max(...sizes);
+    if (sizes.filter(size => size === largest).length !== 1) {
+        throw new UnrecognizedCode(`${candidates.length} candidates for SSL_read`);
     }
-    if (candidates.length === 2) {
-        const [first, second] = candidates.map(f => extentSize(f.extent));
-        if (first !== second) {
-            return (first > second) ? candidates[0] : candidates[1];
-        }
-    }
-    throw new UnrecognizedCode(`${candidates.length} candidates for SSL_read`);
+    return candidates[sizes.indexOf(largest)];
 }
 
 function extentSize(extent: FunctionExtent): number {

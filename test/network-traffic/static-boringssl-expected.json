@@ -83,6 +83,7 @@
     "kind": "placed",
     "entryPoints": {
       "read": "0x5b74f8",
+      "readCore": "0x5b760c",
       "write": "0x5b78ac",
       "doHandshake": "0x5b70d8",
       "newSession": "0x5b6918",
@@ -93,6 +94,7 @@
     "kind": "placed",
     "entryPoints": {
       "read": "0x5e6d90",
+      "readCore": "0x5e6e90",
       "write": "0x5e7160",
       "doHandshake": "0x5e6950",
       "newSession": "0x5e60a0",
@@ -103,6 +105,7 @@
     "kind": "placed",
     "entryPoints": {
       "read": "0x56ecc4",
+      "readCore": "0x56edcc",
       "write": "0x56f06c",
       "doHandshake": "0x56e8a4",
       "newSession": "0x56e108",
@@ -113,6 +116,7 @@
     "kind": "placed",
     "entryPoints": {
       "read": "0x663550",
+      "readCore": "0x663650",
       "write": "0x663910",
       "doHandshake": "0x663130",
       "newSession": "0x662640",
@@ -123,6 +127,7 @@
     "kind": "placed",
     "entryPoints": {
       "read": "0x5fc8ac",
+      "readCore": "0x5fc9bc",
       "write": "0x5fcc4c",
       "doHandshake": "0x5fc494",
       "newSession": "0x5fbaf8",
