@@ -8,6 +8,9 @@ import {
     MachHeader64,
     Section64,
     SegmentCommand64,
+    UnwindIndexEntry,
+    UnwindInfoHeader,
+    UnwindSecondLevelPage,
 } from "./executable-headers.pat";
 
 export type CodeArchitecture = "arm64" | "x64";
@@ -70,13 +73,30 @@ function readMachOImage(base: NativePointer): ExecutableImage | null {
     const slide = base.sub(textSegment.vmAddress);
     const sections = segments.flatMap(segment => machOSections(segment));
     const linkedit = segments.find(segment => segment.name === "__LINKEDIT");
+    const unwindInfo = sections.find(section => section.name === "__unwind_info");
 
     return {
         architecture,
         code: sections.filter(section => (section.flags & pureInstructions) !== 0).map(section => sectionRange(section, slide)),
         strings: sections.filter(section => (section.flags & sectionTypeMask) === cStringLiterals).map(section => sectionRange(section, slide)),
-        functions: (functionStarts !== null && linkedit !== undefined) ? machOFunctionTable(base, slide, linkedit, functionStarts) : null,
+        functions: machOFunctionTableFrom(base, slide, linkedit, functionStarts, unwindInfo),
     };
+}
+
+function machOFunctionTableFrom(
+    base: NativePointer,
+    slide: NativePointer,
+    linkedit: SegmentCommand64 | undefined,
+    functionStarts: LinkeditDataCommand | null,
+    unwindInfo: Section64 | undefined,
+): FunctionTable | null {
+    if (functionStarts !== null && linkedit !== undefined) {
+        return machOFunctionTable(base, slide, linkedit, functionStarts);
+    }
+    if (unwindInfo !== undefined) {
+        return compactUnwindFunctionTable(base, slide.add(unwindInfo.address));
+    }
+    return null;
 }
 
 function machOSections(segment: SegmentCommand64): Section64[] {
@@ -115,6 +135,37 @@ function machOFunctionTable(
         shift = 0;
     }
     return new FunctionTable(base, starts);
+}
+
+const supportedUnwindInfoVersion = 1;
+const regularSecondLevelPage = 2;
+const compressedSecondLevelPage = 3;
+const regularEntrySize = 8;
+const compressedFunctionOffsetMask = 0xffffff;
+
+function compactUnwindFunctionTable(base: NativePointer, unwindInfo: NativePointer): FunctionTable | null {
+    const header = UnwindInfoHeader.at(unwindInfo);
+    if (header.version !== supportedUnwindInfoVersion) {
+        return null;
+    }
+    const pagedEntries = Array.from({ length: header.indexCount - 1 },
+        (_, i) => UnwindIndexEntry.at(unwindInfo.add(header.indexOffset + i * UnwindIndexEntry.size)));
+    const starts = pagedEntries.flatMap(entry => secondLevelFunctionOffsets(unwindInfo.add(entry.secondLevelPageOffset), entry.functionOffset));
+    return new FunctionTable(base, starts);
+}
+
+function secondLevelFunctionOffsets(page: NativePointer, firstFunctionOffset: number): number[] {
+    const { kind, entriesOffset, entryCount } = UnwindSecondLevelPage.at(page);
+    const entries = page.add(entriesOffset);
+    switch (kind) {
+        case regularSecondLevelPage:
+            return Array.from({ length: entryCount }, (_, i) => entries.add(i * regularEntrySize).readU32());
+        case compressedSecondLevelPage:
+            return Array.from({ length: entryCount },
+                (_, i) => firstFunctionOffset + (entries.add(i * 4).readU32() & compressedFunctionOffsetMask));
+        default:
+            return [];
+    }
 }
 
 const elfMagic = 0x464c457f;

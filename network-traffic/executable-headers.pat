@@ -52,6 +52,28 @@ struct LinkeditDataCommand {
     u32 dataSize;
 };
 
+struct UnwindInfoHeader {
+    u32 version;
+    u32 commonEncodingsOffset;
+    u32 commonEncodingCount;
+    u32 personalitiesOffset;
+    u32 personalityCount;
+    u32 indexOffset;
+    u32 indexCount;
+};
+
+struct UnwindIndexEntry {
+    u32 functionOffset;
+    u32 secondLevelPageOffset;
+    u32 lsdaIndexOffset;
+};
+
+struct UnwindSecondLevelPage {
+    u32 kind;
+    u16 entriesOffset;
+    u16 entryCount;
+};
+
 struct Elf64Header {
     u8 identification[16];
     u16 type;
