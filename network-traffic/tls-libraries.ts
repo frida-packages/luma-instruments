@@ -3,6 +3,7 @@ import { FunctionTables, type Placement } from "./code-recognition.js";
 import { ConscryptSockets } from "./conscrypt-sockets.js";
 import { readExecutableImage } from "./executable-image.js";
 import { NetworkFrameworkTap } from "./network-framework.js";
+import { SessionSockets } from "./session-sockets.js";
 import { locateStaticBoringSsl, type BoringSslEntryPoints } from "./static-boringssl.js";
 
 export type Direction = "sent" | "received";
@@ -169,11 +170,16 @@ class TlsInterceptor {
 
     #hookEntryPoints(module: Module, hooked: HookedModule, entryPoints: BoringSslEntryPoints): void {
         const serverNames = new Map<string, string>();
-        const library = staticBoringSslLibrary(module, serverNames);
+        const sockets = new SessionSockets([entryPoints.read, entryPoints.write, entryPoints.doHandshake]);
+        hooked.listeners.push(...sockets.listeners);
+        const library = staticBoringSslLibrary(module, serverNames, sockets);
         this.#attachTransfer(hooked, entryPoints.read, library, "received", returnedLength);
         this.#attachTransfer(hooked, entryPoints.write, library, "sent", returnedLength);
         this.#attachHandshake(hooked, entryPoints.doHandshake, library);
-        this.#attachSessionCreation(hooked, entryPoints.newSession, library, session => serverNames.delete(session.toString()));
+        this.#attachSessionCreation(hooked, entryPoints.newSession, library, session => {
+            serverNames.delete(session.toString());
+            sockets.forget(session);
+        });
         this.#attachServerNaming(hooked, entryPoints.setHostName, serverNames);
     }
 
@@ -403,19 +409,20 @@ function placedStatus(entryPoints: BoringSslEntryPoints): string {
     return `Hooked ${hooked.join(", ")}`;
 }
 
-function staticBoringSslLibrary(module: Module, serverNames: Map<string, string>): TlsLibrary {
+function staticBoringSslLibrary(module: Module, serverNames: Map<string, string>, sockets: SessionSockets): TlsLibrary {
     return {
         name: module.name,
         webSocketPayloads: "framed",
         describe(session) {
+            const endpoints = sockets.endpointsOf(session);
             return {
                 serverName: serverNames.get(session.toString()) ?? null,
                 version: null,
                 cipher: null,
                 alpn: null,
-                local: null,
-                remote: null,
-                complete: true,
+                local: endpoints?.local ?? null,
+                remote: endpoints?.remote ?? null,
+                complete: endpoints !== null,
             };
         },
     };
