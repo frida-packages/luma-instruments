@@ -225,3 +225,29 @@ function optionalOne(
 function reportsOnly(f: ErrorReportingFunction, allowed: number[]): boolean {
     return [...f.reasons].every(reason => allowed.includes(reason));
 }
+
+const scratchSessionSize = 4096;
+const probeHostName = "luma.invalid";
+
+export function learnHostNameOffset(setHostName: NativePointer): number | null {
+    const setName = new NativeFunction(setHostName, "int", ["pointer", "pointer"]);
+    const session = Memory.alloc(scratchSessionSize);
+    try {
+        setName(session, Memory.allocUtf8String(probeHostName));
+    } catch (e) {
+        return null;
+    }
+    const offset = hostNameSlotIn(session);
+    setName(session, NULL);
+    return offset;
+}
+
+function hostNameSlotIn(session: NativePointer): number | null {
+    for (let offset = 0; offset !== scratchSessionSize; offset += Process.pointerSize) {
+        const value = session.add(offset).readPointer();
+        if (!value.isNull() && value.readUtf8String() === probeHostName) {
+            return offset;
+        }
+    }
+    return null;
+}

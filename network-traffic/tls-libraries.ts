@@ -4,7 +4,7 @@ import { ConscryptSockets } from "./conscrypt-sockets.js";
 import { readExecutableImage } from "./executable-image.js";
 import { NetworkFrameworkTap } from "./network-framework.js";
 import { SessionSockets } from "./session-sockets.js";
-import { locateStaticBoringSsl, type BoringSslEntryPoints } from "./static-boringssl.js";
+import { learnHostNameOffset, locateStaticBoringSsl, type BoringSslEntryPoints } from "./static-boringssl.js";
 
 export type Direction = "sent" | "received";
 
@@ -153,10 +153,10 @@ class TlsInterceptor {
         }
         const hooked: HookedModule = { listeners: [], functions: [] };
         this.#hookedModules.set(module.path, hooked);
-        if (boringSsl.kind === "placed") {
-            this.#hookEntryPoints(module, hooked, boringSsl.entryPoints);
-        }
-        this.#observer.onLibrary({ module: module.name, backend: staticBackend, status: placementStatus(boringSsl, placedStatus) });
+        const status = (boringSsl.kind === "placed")
+            ? this.#hookEntryPoints(module, hooked, boringSsl.entryPoints)
+            : `Not hooked: ${boringSsl.reason}`;
+        this.#observer.onLibrary({ module: module.name, backend: staticBackend, status });
 
         const quic = locateChromiumQuic(image, tables);
         if (quic.kind === "absent") {
@@ -168,19 +168,16 @@ class TlsInterceptor {
         this.#observer.onLibrary({ module: module.name, backend: chromiumQuicBackend, status: placementStatus(quic, () => "Hooked") });
     }
 
-    #hookEntryPoints(module: Module, hooked: HookedModule, entryPoints: BoringSslEntryPoints): void {
-        const serverNames = new Map<string, string>();
+    #hookEntryPoints(module: Module, hooked: HookedModule, entryPoints: BoringSslEntryPoints): string {
+        const hostNameOffset = (entryPoints.setHostName !== null) ? learnHostNameOffset(entryPoints.setHostName) : null;
         const sockets = new SessionSockets([entryPoints.read, entryPoints.write, entryPoints.doHandshake]);
         hooked.listeners.push(...sockets.listeners);
-        const library = staticBoringSslLibrary(module, serverNames, sockets);
+        const library = staticBoringSslLibrary(module, hostNameOffset, sockets);
         this.#attachTransfer(hooked, entryPoints.read, library, "received", returnedLength);
         this.#attachTransfer(hooked, entryPoints.write, library, "sent", returnedLength);
         this.#attachHandshake(hooked, entryPoints.doHandshake, library);
-        this.#attachSessionCreation(hooked, entryPoints.newSession, library, session => {
-            serverNames.delete(session.toString());
-            sockets.forget(session);
-        });
-        this.#attachServerNaming(hooked, entryPoints.setHostName, serverNames);
+        this.#attachSessionCreation(hooked, entryPoints.newSession, library, session => sockets.forget(session));
+        return placedStatus(entryPoints, hostNameOffset);
     }
 
     #hookChromiumQuic(module: Module, hooked: HookedModule, entryPoints: ChromiumQuicEntryPoints): void {
@@ -263,19 +260,6 @@ class TlsInterceptor {
             onEnter(args) {
                 observer.onFree(args[0]);
                 conscryptSockets?.forget(args[0]);
-            },
-        });
-    }
-
-    #attachServerNaming(hooked: HookedModule, target: NativePointer | null, serverNames: Map<string, string>): void {
-        this.#attach(hooked, target, {
-            onEnter(args) {
-                const name = args[1];
-                if (name.isNull()) {
-                    serverNames.delete(args[0].toString());
-                } else {
-                    serverNames.set(args[0].toString(), name.readUtf8String()!);
-                }
             },
         });
     }
@@ -398,25 +382,25 @@ function placementStatus<T>(placement: Placement<T>, describePlaced: (entryPoint
     return (placement.kind === "placed") ? describePlaced(placement.entryPoints) : `Not hooked: ${placement.reason}`;
 }
 
-function placedStatus(entryPoints: BoringSslEntryPoints): string {
+function placedStatus(entryPoints: BoringSslEntryPoints, hostNameOffset: number | null): string {
     const hooked = [
         "SSL_read",
         "SSL_write",
         "SSL_do_handshake",
         ...(entryPoints.newSession !== null ? ["SSL_new"] : []),
-        ...(entryPoints.setHostName !== null ? ["SSL_set_tlsext_host_name"] : []),
     ];
-    return `Hooked ${hooked.join(", ")}`;
+    const hostNames = (hostNameOffset !== null) ? "reading host names from sessions" : "host names unknown";
+    return `Hooked ${hooked.join(", ")}; ${hostNames}`;
 }
 
-function staticBoringSslLibrary(module: Module, serverNames: Map<string, string>, sockets: SessionSockets): TlsLibrary {
+function staticBoringSslLibrary(module: Module, hostNameOffset: number | null, sockets: SessionSockets): TlsLibrary {
     return {
         name: module.name,
         webSocketPayloads: "framed",
         describe(session) {
             const endpoints = sockets.endpointsOf(session);
             return {
-                serverName: serverNames.get(session.toString()) ?? null,
+                serverName: (hostNameOffset !== null) ? stringAt(session.add(hostNameOffset).readPointer()) : null,
                 version: null,
                 cipher: null,
                 alpn: null,
