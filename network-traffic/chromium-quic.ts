@@ -92,7 +92,7 @@ export class ChromiumQuicStreams {
     claimsHandshake(threadId: ThreadId, session: NativePointer): boolean {
         const framer = this.#framers.get(threadId);
         if (framer !== undefined) {
-            this.#handshakes.link(framer.toString(), session);
+            this.#adopt(framer, session);
         }
         return this.#handshakes.owns(session);
     }
@@ -102,13 +102,6 @@ export class ChromiumQuicStreams {
         return {
             onEnter(args) {
                 streams.#framers.set(this.threadId, args[0]);
-                const level = args[3].toInt32() & 0xff;
-                if (level === initialEncryptionLevel) {
-                    streams.#restartIfCarried(args[0]);
-                }
-                if (level !== forwardSecureEncryptionLevel) {
-                    streams.#seeOpening(args[0]);
-                }
             },
             onLeave() {
                 streams.#framers.delete(this.threadId);
@@ -157,13 +150,21 @@ export class ChromiumQuicStreams {
         return { ...quicSessionDetails, serverName, complete: serverName !== null };
     }
 
-    #restartIfCarried(framer: NativePointer): void {
+    #adopt(framer: NativePointer, session: NativePointer): void {
         const key = framer.toString();
-        if (this.#orders.has(key)) {
-            this.#orders.delete(key);
-            this.#handshakes.forget(key);
-            this.#observer.onFree(framer);
+        const known = this.#handshakes.sessionOf(key);
+        if (known !== null && !known.equals(session)) {
+            this.#restart(framer);
         }
+        this.#handshakes.link(key, session);
+        this.#seeOpening(framer);
+    }
+
+    #restart(framer: NativePointer): void {
+        const key = framer.toString();
+        this.#orders.delete(key);
+        this.#handshakes.forget(key);
+        this.#observer.onFree(framer);
     }
 
     #seeOpening(framer: NativePointer): void {
@@ -197,22 +198,14 @@ const quicSessionDetails: SessionDetails = {
 };
 
 class HandshakeOwnership {
-    readonly #sessions = new Map<string, NativePointer | null>();
-    readonly #owners = new Map<string, string | null>();
+    readonly #sessions = new Map<string, NativePointer>();
+    readonly #owners = new Map<string, string>();
 
     link(framer: string, session: NativePointer): void {
         const key = session.toString();
-        const knownSession = this.#sessions.get(framer);
-        const knownOwner = this.#owners.get(key);
-        const sessionConflicts = knownSession !== undefined && (knownSession === null || !knownSession.equals(session));
-        const ownerConflicts = knownOwner !== undefined && knownOwner !== framer;
-        if (sessionConflicts || ownerConflicts) {
-            this.#sessions.set(framer, null);
-            this.#owners.set(key, null);
-            if (knownOwner !== undefined && knownOwner !== null) {
-                this.#sessions.set(knownOwner, null);
-            }
-            return;
+        const previousOwner = this.#owners.get(key);
+        if (previousOwner !== undefined && previousOwner !== framer) {
+            this.#sessions.delete(previousOwner);
         }
         this.#sessions.set(framer, session);
         this.#owners.set(key, framer);
@@ -229,14 +222,11 @@ class HandshakeOwnership {
     forget(framer: string): void {
         const session = this.#sessions.get(framer);
         this.#sessions.delete(framer);
-        if (session !== undefined && session !== null) {
+        if (session !== undefined) {
             this.#owners.delete(session.toString());
         }
     }
 }
-
-const initialEncryptionLevel = 0;
-const forwardSecureEncryptionLevel = 3;
 
 const streamFrameLayout = { length: 2, streamId: 4, data: 8, offset: 16 };
 
